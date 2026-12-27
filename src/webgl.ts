@@ -185,7 +185,7 @@ export function mount(
       frame = requestAnimationFrame(run);
   }
   const tickMs = 1000 / 60,
-    timestampPrecisionMs = 0.1;
+    timestampPrecisionMs = 1;
   function run(now: number) {
     frame = 0;
     if (!paused && s.active) {
