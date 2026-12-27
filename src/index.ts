@@ -210,12 +210,11 @@ export function scene(
   let quiet = 0;
   const commands: Tape["commands"] = [],
     rules = new Set<() => void>();
-  function sync(p: Pose) {
-    const b = body(p.id);
-    Object.assign(p, b.position, {
-      angle: b.angle,
-      speed: b.isSleeping ? 0 : Body.getSpeed(b),
-    });
+  function sync(p: Pose, b = body(p.id)) {
+    p.x = b.position.x;
+    p.y = b.position.y;
+    p.angle = b.angle;
+    p.speed = b.isSleeping ? 0 : Body.getSpeed(b);
   }
   const contact = (e: M.IEventCollision<M.Engine>) => {
     const phase = e.name === "collisionStart" ? "start" : "end";
@@ -457,13 +456,14 @@ export function scene(
         quiet++;
         for (const p of pieces) {
           const b = body(p.id);
-          if (bounds && bounded(b)) contain(bounds, p, b);
+          if (bounds && p.mode !== "static" && b.collisionFilter.mask !== 0)
+            contain(bounds, p, b);
           if (
             Math.hypot(p.x - b.position.x, p.y - b.position.y) > 0.015 ||
             Math.abs(p.angle - b.angle) > 0.0005
           )
             quiet = 0;
-          sync(p);
+          sync(p, b);
           if (b.isStatic) {
             Body.setVelocity(b, { x: 0, y: 0 });
             Body.setAngularVelocity(b, 0);
@@ -471,7 +471,8 @@ export function scene(
           p.heat = Math.max(0, p.heat - 0.012);
           p.impact = Math.max(0, p.impact - 0.05);
         }
-        for (const e of pending.splice(0)) listeners.forEach((fn) => fn(e));
+        if (pending.length)
+          for (const e of pending.splice(0)) listeners.forEach((fn) => fn(e));
       } finally {
         inside = false;
       }

@@ -310,6 +310,37 @@ try {
       return [Array.from(rgba), contacts, s.get("ring").x];
     });
     assert.deepEqual(pixel, [[255, 0, 0, 255], 0, 50]);
+    const restored = await page.evaluate(async () => {
+      const c = document.querySelector("canvas");
+      const g = c.getContext("webgl2");
+      const ext = g.getExtension("WEBGL_lose_context");
+      const once = (event) =>
+        new Promise((resolve) =>
+          c.addEventListener(event, resolve, { once: true }),
+        );
+      const lost = once("webglcontextlost");
+      ext.loseContext();
+      await lost;
+      const tick = sim.tick;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const elapsed = sim.tick - tick;
+      const ready = once("webglcontextrestored");
+      ext.restoreContext();
+      await ready;
+      surface.draw();
+      const rgba = new Uint8Array(4);
+      g.readPixels(
+        (65 * c.width) / 300,
+        c.height / 2,
+        1,
+        1,
+        g.RGBA,
+        g.UNSIGNED_BYTE,
+        rgba,
+      );
+      return [elapsed, ...rgba];
+    });
+    assert.deepEqual(restored, [0, 255, 0, 0, 255]);
     const box = await canvas.boundingBox();
     const point = (x, id) => ({ x: box.x + x, y: box.y + 75, id });
     const touch = (type, ...touchPoints) =>
