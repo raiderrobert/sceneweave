@@ -2,25 +2,25 @@
 
 Build small, replayable 2D physical scenes in TypeScript. Run the simulation without a browser, or mount a WebGL 2 canvas to light, shade, and drag the pieces.
 
-[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.3.0/eclipse.html)
+[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/eclipse.html)
 
-**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.3.0/eclipse.html) from the [v0.3.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.3.0) and open it in a browser. It is a single self-contained file (~106 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
+**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/eclipse.html) from the [v0.4.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.4.0) and open it in a browser. It is a single self-contained file (~110 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
 
 ## Installation
 
-Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.3.0) rather than the npm registry.
+Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.4.0) rather than the npm registry.
 
 ```sh
-pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.3.0/sceneweave-0.3.0.tgz
+pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/sceneweave-0.4.0.tgz
 ```
 
 Or with npm:
 
 ```sh
-npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.3.0/sceneweave-0.3.0.tgz
+npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/sceneweave-0.4.0.tgz
 ```
 
-You can also download `sceneweave-0.3.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.3.0.tgz`).
+You can also download `sceneweave-0.4.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.4.0.tgz`).
 
 The package exposes two entry points: `sceneweave` for the physics world and `sceneweave/webgl` for the canvas renderer. Bundlers that select the `browser` export condition get ESM with Matter.js bundled; Node uses the installed `matter-js` dependency.
 
@@ -105,6 +105,34 @@ Each material defines a GLSL ES 3 fragment `void main()` that assigns `color`:
 | `data`  | `vec4` | Optional per-piece values returned by `data(pose)`         |
 
 Set `padding` (in world units) alongside `shader` to expand the drawn quad on each side without changing picking or collisions. Padding rotates with the piece, and the physical edges remain at `uv` `±1`. Draw outside `±1` for glows or overhangs, and remove any `discard` that would clip them.
+
+`sceneweave/webgl` also exports two optional GLSL helper strings, `sphereShadow` and `impactFlare`. Neither changes the renderer by default; prepend each string you use once to a fragment shader before `main`:
+
+- `swSphereShadow(vec2 p, vec2 toLight)` returns a soft shadow mask. Measure `p` from the sphere center in radii, using the same axes for both vectors so rotating the sphere does not turn a fixed light. Set `padding` to at least `0.45` times the radius to draw the full shadow.
+- `swImpactFlare(vec2 delta, float impact)` returns brightness that can exceed `1` near a hit. Pass `uv - mark` and `state.y` for a circle; for a rectangle, multiply the `x` offset by `width / height` to keep the flash round. Set `padding` so the flash can extend past the piece.
+
+For example, a radius-40 disk whose `data` callback passes the center and a light position in world coordinates:
+
+```ts
+import { sphereShadow, impactFlare, type Material } from "sceneweave/webgl";
+
+const planet: Material = {
+  padding: 18,
+  data: (p) => [p.x, p.y, 200, 80],
+  shader:
+    sphereShadow +
+    impactFlare +
+    `
+    void main() {
+      vec2 p = (world - data.xy) / 40.;
+      float shadow = swSphereShadow(p, data.zw - data.xy);
+      float flash = swImpactFlare(uv - mark, state.y);
+      float disk = 1. - smoothstep(.97, 1., length(p));
+      color = vec4(vec3(.04,.5,.6) * disk + flash,
+                   max(max(disk, .65 * shadow), min(flash, 1.)));
+    }`,
+};
+```
 
 See [`demo/main.ts`](demo/main.ts) for an example with moving light, surface marks, and custom `data`.
 
@@ -201,5 +229,5 @@ To package the library (without the demo) and verify it in a fresh temporary pro
 
 ```sh
 pnpm pack --pack-destination preview
-pnpm check:package preview/sceneweave-0.3.0.tgz
+pnpm check:package preview/sceneweave-0.4.0.tgz
 ```
