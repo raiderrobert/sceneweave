@@ -6,7 +6,7 @@ Build a little physical scene in TypeScript. Run the rules without a browser, or
 
 ## Embed a scene
 
-Install the private tarball with `pnpm add ./sceneweave-0.2.0.tgz`. Use a bundler that handles ESM and CommonJS. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
+Install the private tarball with `pnpm add ./sceneweave-0.2.1.tgz`. Bundlers that select the `browser` export get ESM with Matter.js bundled. Node uses the installed Matter.js dependency. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
 
 ```ts
 import { scene } from 'sceneweave'
@@ -79,4 +79,4 @@ The tape stores the input, not the callback or its effects. Replay runs your rel
 
 ## Develop
 
-Use Node 24+ and pnpm 12. Run `pnpm install`, `pnpm exec tsc --noEmit`, `pnpm build`, `pnpm test`, then `pnpm browser` (installed Chrome). Build writes `preview/eclipse.html`; the browser checks save stills there. `pnpm pack --pack-destination preview` packages the built library without the demo. See [PLAN.md](PLAN.md) for solver measurements.
+Use Node 24+ and pnpm 12. Run `pnpm install`, `pnpm exec tsc --noEmit`, `pnpm build`, `pnpm test`, then `pnpm browser` (installed Chrome). Build writes `preview/eclipse.html`; the browser checks save stills there. `pnpm pack --pack-destination preview` packages the built library without the demo. Run `pnpm check:package preview/sceneweave-0.2.1.tgz` to install the tarball in a temporary project, check Node imports, and load a lazy scene in a Vite production build in Chrome. See [PLAN.md](PLAN.md) for solver measurements.

@@ -1,6 +1,27 @@
 import { build } from "esbuild";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  copyFileSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { gzipSync, brotliCompressSync } from "node:zlib";
+const outdir = "dist/browser";
+rmSync(outdir, { recursive: true, force: true });
+await build({
+  entryPoints: ["src/index.ts", "src/webgl.ts"],
+  outdir,
+  platform: "browser",
+  target: "es2022",
+  format: "esm",
+  splitting: true,
+  bundle: true,
+  minify: true,
+  legalComments: "inline",
+});
+copyFileSync("node_modules/matter-js/LICENSE", outdir + "/matter-js.LICENSE");
+
 const result = await build({
   entryPoints: ["demo/main.ts"],
   bundle: true,
