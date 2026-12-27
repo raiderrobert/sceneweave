@@ -19,7 +19,8 @@ vec3 starlight=mix(vec3(.44,.83,1.),gold,hash(cell+3.));
 c+=starlight*step(.7,star)*line(length(q),star*star*.72)*star;
 if(star>.976){
   float crosshair=min(abs(q.x),abs(q.y));
-  c+=starlight*(exp(-length(q)*.51)+.72*line(crosshair,.02)*max(0.,1.-length(q)*.2));
+  float sparkle=1.-smoothstep(1.,3.,length(q));
+  c+=starlight*(exp(-length(q)*.51)+.72*line(crosshair,.02))*sparkle;
 }
 float ring=.6*line(r-296.,.5)+.4*line(r-290.,.1)+.3*line(r-264.,.25)+.2*line(r-191.,.1)+.4*line(r-146.,.2);
 ring+=line(sin(a*90.)*3.2,0.)*step(279.,r)*step(r,289.)*.45+line(sin(a*12.)*23.,.2)*step(264.,r)*step(r,296.);
@@ -111,7 +112,7 @@ void main(){
   col+=gold*inlay*(.65+light*.49);
   float scar=distance(uv,mark);
   col*=1.-.7*step(.01,state.w)*(1.-smoothstep(.04,.32,scar+grain*.1));
-  col+=gold*(state.z*exp(-scar*3.)*2.+swImpactFlare(uv-mark,state.y));
+  col+=gold*(state.z*exp(-scar*3.)*2.+swImpactFlare((uv-mark)*vec2(data.z,1.),state.y));
   float aa=.6*fwidth(r);
   color=vec4(col,1.-smoothstep(1.-aa,1.+aa,r));
 }`;
@@ -202,7 +203,7 @@ function start() {
       ? +p.id === 5
         ? 0
         : 1 + (+p.id % 4)
-      : p.material === "brass"
+      : p.material === "brass" || p.material === "tile"
         ? p.w / p.h
         : +thread,
     p.material === "orb" ? p.angle : sun.speed,
