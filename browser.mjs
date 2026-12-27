@@ -230,7 +230,10 @@ try {
       document.querySelector("style").remove();
       const c = document.createElement("canvas");
       document.body.append(c);
-      const s = scene([{ id: "bead", x: 35, y: 75, r: 15 }], { gravity: 0 });
+      const s = scene([{ id: "bead", x: 35, y: 75, r: 15 }], {
+        gravity: 0,
+        bounds: { left: 0, top: 0, right: 300, bottom: 150 },
+      });
       Object.assign(window, {
         sim: s,
         surface: mount(c, s, {
@@ -249,7 +252,14 @@ try {
     await page.mouse.move(r.x + 244, r.y + 75);
     await page.waitForTimeout(600);
     assert(Math.abs((await page.evaluate(() => sim.get("bead").x)) - 244) < 8);
+    await page.mouse.move(r.x + 335, r.y + 190);
+    await page.waitForTimeout(600);
+    const corner = await page.evaluate(() => sim.get("bead"));
+    assert(corner.x > 284 && corner.x <= 285);
+    assert(corner.y > 134 && corner.y <= 135);
     await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert((await page.evaluate(() => sim.get("bead").speed)) < 0.1);
     await page.evaluate(() => surface.pause(true));
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.waitForTimeout(100);
