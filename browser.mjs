@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { impactFlare, sphereShadow } from "./dist/webgl.js";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const instrumented = (
@@ -266,6 +267,53 @@ try {
     assert(await page.evaluate(() => surface.paused));
     await page.evaluate(() => surface.destroy());
     assert.deepEqual(errors, []);
+    const effects = await page.evaluate(
+      ([flare, shadow]) => {
+        const c = document.querySelector("canvas");
+        const s = scene([
+          { id: "sample", x: 150, y: 75, r: 50, material: "sample" },
+        ]);
+        const v = mount(c, s, {
+          width: 300,
+          height: 150,
+          paused: true,
+          materials: {
+            sample: {
+              padding: 30,
+              shader:
+                flare +
+                shadow +
+                `
+            void main(){
+              color=vec4(swImpactFlare(uv,1.),swImpactFlare(uv,0.),swSphereShadow(uv,vec2(1.,0.)),1.);
+            }`,
+            },
+          },
+        });
+        v.draw();
+        const g = c.getContext("webgl2");
+        function sample(x) {
+          const rgba = new Uint8Array(4);
+          g.readPixels(
+            (x * c.width) / 300,
+            c.height / 2,
+            1,
+            1,
+            g.RGBA,
+            g.UNSIGNED_BYTE,
+            rgba,
+          );
+          return [...rgba];
+        }
+        const pixels = [sample(150), sample(94), sample(206)];
+        v.destroy();
+        return pixels;
+      },
+      [impactFlare, sphereShadow],
+    );
+    assert(effects[0][0] > 128);
+    assert.equal(effects[0][1], 0);
+    assert(effects[1][2] > effects[2][2]);
     const pixel = await page.evaluate(() => {
       const c = document.querySelector("canvas");
       const s = scene(

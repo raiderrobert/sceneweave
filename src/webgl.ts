@@ -1,4 +1,24 @@
 import type { Pose, Scene } from "./index.js";
+export const sphereShadow: string = `
+float swSphereShadow(vec2 p,vec2 toLight){
+  vec2 axis=toLight/max(.0001,length(toLight));
+  float d=length(p+.22*axis);
+  return (1.-smoothstep(.8,1.22,d))*(1.-smoothstep(1.2,1.45,length(p)));
+}
+`;
+
+export const impactFlare: string = `
+float swImpactFlare(vec2 delta,float impact){
+  float t=clamp(impact,0.,1.);
+  float d=length(delta);
+  vec2 q=abs(delta);
+  float axis=min(q.x,q.y),diagonal=abs(q.x-q.y);
+  float rays=exp(-axis*62.)+exp(-diagonal*57.)*(1.-smoothstep(.18,.46,d));
+  float ring=1.-smoothstep(0.,.032,abs(d-.26-.34*(1.-t)));
+  return t*t*(1.-smoothstep(.38,.68,d))*(2.*exp(-d*6.)+rays+.75*ring);
+}
+`;
+
 export type Material = {
   shader: string;
   padding?: number;
