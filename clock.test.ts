@@ -50,13 +50,17 @@ function setup() {
   return { s, canvas, view, frame, off, queue };
 }
 
-test.each([30, 60, 120])(
-  "keeps a steady cadence at %i Hz with rounded timestamps",
-  (hz) => {
+test.each(
+  [30, 60, 120].flatMap((hz) =>
+    [0.1, 1].map((precision) => ({ hz, precision })),
+  ),
+)(
+  "keeps a steady cadence at $hz Hz with $precision ms timestamps",
+  ({ hz, precision }) => {
     const { s, frame, view } = setup();
     frame(0);
     for (let i = 1; i <= hz; i++) {
-      frame(Math.round((i * 10000) / hz) / 10);
+      frame(Math.floor((i * 1000) / hz / precision) * precision);
       expect(s.tick).toBe(1 + Math.floor((i * 60) / hz));
     }
     view.destroy();
