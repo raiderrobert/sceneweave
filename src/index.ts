@@ -254,7 +254,14 @@ export function scene(
         const { x, y } = target;
         Sleeping.set(b, false);
         if (b.isStatic) {
-          if (x !== b.position.x || y !== b.position.y || angle !== b.angle) {
+          if (
+            (x !== b.position.x || y !== b.position.y || angle !== b.angle) &&
+            engine.pairs.list.some(
+              (pair: M.Pair) =>
+                (pair.bodyA === b || pair.bodyB === b) &&
+                pair.separation > pair.slop + 0.5,
+            )
+          ) {
             for (const neighbor of resetContacts(engine, b))
               if (!neighbor.isStatic)
                 recovering.set(neighbor, { ...neighbor.position });

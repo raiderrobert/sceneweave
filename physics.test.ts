@@ -101,6 +101,33 @@ it("does not drop a grip when a second grab cannot fit", () => {
   copy.replay(s.record());
   expect(copy.pieces).toEqual(s.pieces);
 });
+it("carries a resting stack without losing static friction on each move", () => {
+  for (const bounds of [
+    undefined,
+    { left: 0, right: 500, top: 0, bottom: 300 },
+  ]) {
+    const s = scene(
+      [
+        { id: "lift", x: 100, y: 200, w: 200, h: 20, mode: "kinematic" },
+        ...[0, 1, 2].map((i) => ({
+          id: String(i),
+          x: 100,
+          y: 180 - i * 20,
+          w: 20,
+          h: 20,
+        })),
+      ],
+      { bounds },
+    );
+    s.step(120);
+    for (let i = 1; i <= 500; i++) {
+      s.move("lift", 100 + 0.5 * i, 200);
+      s.step();
+    }
+    expect(s.get("2").y).toBeLessThan(142);
+    expect(Math.abs(s.get("2").x - 350)).toBeLessThan(10);
+  }
+});
 function contained(p: Pose) {
   const c = Math.abs(Math.cos(p.angle)),
     s = Math.abs(Math.sin(p.angle));
