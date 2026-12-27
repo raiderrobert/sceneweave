@@ -24,12 +24,18 @@ export function mount(
       premultipliedAlpha: false,
     });
   if (!gl) throw Error("WebGL 2 is unavailable");
+  type Location = WebGLUniformLocation | null;
+  type Program = {
+    program: WebGLProgram;
+    swPadding: Location;
+    box: Location;
+    view: Location;
+    state: Location;
+    mark: Location;
+    data: Location;
+  };
   const g = gl,
-    programs = new Map<string, WebGLProgram>(),
-    uniforms = new Map<
-      WebGLProgram,
-      Map<string, WebGLUniformLocation | null>
-    >();
+    programs = new Map<string, Program>();
   function compile(kind: number, source: string) {
     const shader = g.createShader(kind)!;
     g.shaderSource(
@@ -37,43 +43,58 @@ export function mount(
       "#version 300 es\nprecision highp float;\n" + source,
     );
     g.compileShader(shader);
-    if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) {
-      const message = g.getShaderInfoLog(shader);
-      g.deleteShader(shader);
-      throw Error(message ?? "Shader failed");
-    }
     return shader;
   }
   function init() {
-    for (const { shader } of Object.values(materials)) {
-      if (programs.has(shader)) continue;
-      const v = compile(
-        g.VERTEX_SHADER,
-        `uniform float swPadding;uniform vec4 box;uniform vec3 view;out vec2 uv,world;
+    const entries = Object.values(materials);
+    if (!entries.length) return;
+    const pending = new Map<
+      string,
+      { program: WebGLProgram; f: WebGLShader }
+    >();
+    const v = compile(
+      g.VERTEX_SHADER,
+      `uniform float swPadding;uniform vec4 box;uniform vec3 view;out vec2 uv,world;
  void main(){uv=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;uv*=1.+2.*swPadding/box.zw;float a=cos(view.z),b=sin(view.z);world=box.xy+mat2(a,b,-b,a)*(uv*box.zw*.5);gl_Position=vec4((world/view.xy*2.-1.)*vec2(1,-1),0,1);}`,
-      );
-      const f = compile(
-        g.FRAGMENT_SHADER,
-        `in vec2 uv,world;uniform vec4 state,data;uniform vec2 mark;out vec4 color;\n${shader}`,
-      );
-      const program = g.createProgram()!;
-      g.attachShader(program, v);
-      g.attachShader(program, f);
-      g.linkProgram(program);
+    );
+    try {
+      for (const { shader } of entries) {
+        if (pending.has(shader)) continue;
+        const f = compile(
+          g.FRAGMENT_SHADER,
+          `in vec2 uv,world;uniform vec4 state,data;uniform vec2 mark;out vec4 color;\n${shader}`,
+        );
+        const program = g.createProgram()!;
+        g.attachShader(program, v);
+        g.attachShader(program, f);
+        g.linkProgram(program);
+        pending.set(shader, { program, f });
+      }
+      for (const [shader, { program, f }] of pending) {
+        if (!g.getProgramParameter(program, g.LINK_STATUS))
+          throw Error(
+            g.getShaderInfoLog(v) ||
+              g.getShaderInfoLog(f) ||
+              g.getProgramInfoLog(program) ||
+              "Link failed",
+          );
+        const loc = (key: string) => g.getUniformLocation(program, key);
+        programs.set(shader, {
+          program,
+          swPadding: loc("swPadding"),
+          box: loc("box"),
+          view: loc("view"),
+          state: loc("state"),
+          mark: loc("mark"),
+          data: loc("data"),
+        });
+      }
+    } catch (error) {
+      for (const { program } of pending.values()) g.deleteProgram(program);
+      throw error;
+    } finally {
       g.deleteShader(v);
-      g.deleteShader(f);
-      if (!g.getProgramParameter(program, g.LINK_STATUS))
-        throw Error(g.getProgramInfoLog(program) ?? "Link failed");
-      programs.set(shader, program);
-      uniforms.set(
-        program,
-        new Map(
-          ["swPadding", "box", "view", "state", "mark", "data"].map((key) => [
-            key,
-            g.getUniformLocation(program, key),
-          ]),
-        ),
-      );
+      for (const { f } of pending.values()) g.deleteShader(f);
     }
     g.enable(g.BLEND);
     g.blendFuncSeparate(
@@ -88,20 +109,38 @@ export function mount(
     dead = false;
   function draw() {
     if (lost || dead) return;
+    let current: Program | undefined,
+      padding: number | undefined,
+      angle: number | undefined;
     g.viewport(0, 0, canvas.width, canvas.height);
     g.clear(g.COLOR_BUFFER_BIT);
     for (const p of s.pieces) {
       const m = materials[p.material];
       if (!m) continue;
-      const program = programs.get(m.shader)!;
-      g.useProgram(program);
-      const loc = (key: string) => uniforms.get(program)!.get(key)!;
-      g.uniform1f(loc("swPadding"), m.padding ?? 0);
-      g.uniform4f(loc("box"), p.x, p.y, p.w, p.h);
-      g.uniform3f(loc("view"), w, h, p.angle);
-      g.uniform4f(loc("state"), p.speed, p.impact, p.heat, p.accumulation);
-      g.uniform2f(loc("mark"), (2 * p.mark.x) / p.w, (2 * p.mark.y) / p.h);
-      if (m.data) g.uniform4f(loc("data"), ...m.data(p));
+      const u = programs.get(m.shader)!;
+      if (current !== u) {
+        g.useProgram(u.program);
+        current = u;
+        padding = angle = undefined;
+      }
+      const pad = m.padding ?? 0;
+      if (padding !== pad) {
+        g.uniform1f(u.swPadding, pad);
+        padding = pad;
+      }
+      g.uniform4f(u.box, p.x, p.y, p.w, p.h);
+      if (angle !== p.angle) {
+        g.uniform3f(u.view, w, h, p.angle);
+        angle = p.angle;
+      }
+      if (u.state)
+        g.uniform4f(u.state, p.speed, p.impact, p.heat, p.accumulation);
+      if (u.mark)
+        g.uniform2f(u.mark, (2 * p.mark.x) / p.w, (2 * p.mark.y) / p.h);
+      if (m.data) {
+        const values = m.data(p);
+        if (u.data) g.uniform4f(u.data, ...values);
+      }
       g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
     }
   }
@@ -113,7 +152,7 @@ export function mount(
   let paused = options.paused ?? motion.matches,
     visible = true,
     frame = 0,
-    last = 0,
+    last: number | undefined,
     debt = 0,
     pointer: number | undefined,
     px = 0,
@@ -125,20 +164,26 @@ export function mount(
     if (!dead && !lost && visible && !document.hidden && !frame)
       frame = requestAnimationFrame(run);
   }
+  const tickMs = 1000 / 60,
+    timestampPrecisionMs = 1;
   function run(now: number) {
     frame = 0;
     if (!paused && s.active) {
-      debt += last ? Math.min(now - last, 80) : 1000 / 60;
+      debt += last === undefined ? tickMs : Math.min(now - last, 80);
       last = now;
-      while (debt >= 1000 / 60) {
+      while (debt + timestampPrecisionMs >= tickMs) {
         if (pointer !== undefined) follow();
         s.step();
-        debt -= 1000 / 60;
+        debt -= tickMs;
       }
     }
     draw();
     if (!paused && s.active) schedule();
-    else last = 0;
+    else resetClock();
+  }
+  function resetClock() {
+    last = undefined;
+    debt = 0;
   }
   if (paused) canvas.style.touchAction = old;
   const unsubscribe = s.onWake(schedule);
@@ -239,7 +284,7 @@ export function mount(
   function pause(value: boolean) {
     paused = value;
     canvas.style.touchAction = value ? old : "none";
-    last = 0;
+    resetClock();
     if (value) end();
     options.onPause?.(value);
     schedule();
@@ -256,7 +301,7 @@ export function mount(
     (e) => {
       e.preventDefault();
       lost = true;
-      end();
+      visibility();
     },
     { signal },
   );
@@ -264,7 +309,6 @@ export function mount(
     "webglcontextrestored",
     () => {
       programs.clear();
-      uniforms.clear();
       init();
       lost = false;
       schedule();
@@ -272,14 +316,16 @@ export function mount(
     { signal },
   );
   function visibility() {
-    if (document.hidden || !visible) {
+    if (lost || document.hidden || !visible) {
       end();
       cancelAnimationFrame(frame);
-      frame = last = 0;
+      frame = 0;
+      resetClock();
     } else schedule();
   }
   document.addEventListener("visibilitychange", visibility, { signal });
   const io = new IntersectionObserver(([e]) => {
+    if (visible === e.isIntersecting) return;
     visible = e.isIntersecting;
     visibility();
   });
@@ -296,13 +342,17 @@ export function mount(
   if (autoHeight && autoWidth) canvas.style.height = initialHeight + "px";
   function resize() {
     const scale = Math.min(2, devicePixelRatio);
-    canvas.width = Math.round(canvas.clientWidth * scale);
-    canvas.height = Math.round(canvas.clientHeight * scale);
+    const width = Math.round(canvas.clientWidth * scale),
+      height = Math.round(canvas.clientHeight * scale);
+    if (width === canvas.width && height === canvas.height) return;
+    canvas.width = width;
+    canvas.height = height;
     schedule();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(canvas);
   resize();
+  schedule();
   return {
     draw,
     pause,
@@ -321,8 +371,7 @@ export function mount(
       if (autoWidth) canvas.style.width = original.width;
       if (autoHeight && autoWidth) canvas.style.height = original.height;
       [canvas.width, canvas.height] = attrs;
-      uniforms.clear();
-      programs.forEach((p) => g.deleteProgram(p));
+      programs.forEach(({ program }) => g.deleteProgram(program));
       programs.clear();
     },
   };

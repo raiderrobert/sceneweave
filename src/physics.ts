@@ -49,8 +49,8 @@ export function recover(b: M.Body, integrated: Point, prior: Point) {
 }
 
 export function limits(bounds: Bounds, p: Pose, angle: number) {
-  const c = Math.abs(Math.cos(angle)),
-    s = Math.abs(Math.sin(angle));
+  const c = p.r ? 0 : Math.abs(Math.cos(angle)),
+    s = p.r ? 0 : Math.abs(Math.sin(angle));
   const dx = p.r || (p.w * c + p.h * s) / 2,
     dy = p.r || (p.w * s + p.h * c) / 2;
   const left = bounds.left + dx,
