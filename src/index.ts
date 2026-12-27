@@ -1,0 +1,399 @@
+import M from "matter-js";
+const {
+  Body,
+  Bodies,
+  Engine,
+  Composite,
+  Constraint,
+  Sleeping,
+  Events,
+  Vector,
+} = M;
+export type Point = { x: number; y: number };
+export type Mode = "static" | "kinematic" | "character" | "dynamic";
+type Base = Point & { id: string; angle?: number };
+export type Piece = Base &
+  (
+    | { children: Piece[] }
+    | (({ r: number } | { w: number; h: number }) & {
+        mode?: Mode;
+        material?: string;
+        decorative?: boolean;
+        bounce?: number;
+        friction?: number;
+      })
+  );
+export type Pose = Point & {
+  id: string;
+  angle: number;
+  mode: Mode;
+  material: string;
+  w: number;
+  h: number;
+  r: number;
+  speed: number;
+  impact: number;
+  heat: number;
+  accumulation: number;
+  mark: Point;
+};
+export type Contact = Point & {
+  a: string;
+  b: string;
+  phase: "start" | "end";
+  speed: number;
+};
+type Anchor = Point | string;
+type Command =
+  | ["mode", string, Mode]
+  | ["move", string, number, number, number]
+  | ["velocity", string, number, number, number]
+  | ["rope", string, Anchor, string, number, number, boolean]
+  | ["detach", string]
+  | ["grab", string, number, number]
+  | ["drag", number, number]
+  | ["release", number, number];
+export type Tape = { ticks: number; commands: [number, Command][] };
+export type Scene = ReturnType<typeof scene>;
+export function scene(
+  tree: Piece[],
+  options: { seed?: number; record?: boolean; gravity?: number } = {},
+) {
+  const engine = Engine.create({ enableSleeping: true });
+  engine.gravity.y = options.gravity ?? 1;
+  const pieces: Pose[] = [],
+    bodies = new Map<string, M.Body>(),
+    poses = new Map<string, Pose>(),
+    links = new Map<string, M.Constraint>(),
+    listeners = new Set<(e: Contact) => void>(),
+    wakes = new Set<() => void>();
+  const body = (id: string) => {
+    const b = bodies.get(id);
+    if (!b) throw Error(`Unknown piece: ${id}`);
+    return b;
+  };
+  const get = (id: string) => {
+    body(id);
+    return poses.get(id)!;
+  };
+  function place(
+    nodes: Piece[],
+    origin: Point,
+    rotation: number,
+    prefix: string,
+  ) {
+    for (const n of nodes) {
+      const id = prefix + n.id,
+        angle = rotation + (n.angle ?? 0),
+        { x, y } = Vector.add(origin, Vector.rotate(n, rotation));
+      if ("children" in n) {
+        place(n.children, { x, y }, angle, id + "/");
+        continue;
+      }
+      if (bodies.has(id)) throw Error(`Duplicate piece: ${id}`);
+      const mode = n.mode ?? "dynamic",
+        r = "r" in n ? n.r : 0,
+        w = "w" in n ? n.w : 2 * r,
+        h = "h" in n ? n.h : 2 * r;
+      const b = r ? Bodies.circle(x, y, r) : Bodies.rectangle(x, y, w, h);
+      inertia.set(id, b.inertia);
+      if (n.decorative) b.collisionFilter.mask = 0;
+      b.label = id;
+      b.friction = n.friction ?? 0.35;
+      b.restitution = n.bounce ?? 0.1;
+      Body.setAngle(b, angle);
+      bodies.set(id, b);
+      Composite.add(engine.world, b);
+      const p = {
+        id,
+        x,
+        y,
+        w,
+        h,
+        r,
+        angle,
+        mode,
+        material: n.material ?? "",
+        speed: 0,
+        impact: 0,
+        heat: 0,
+        accumulation: 0,
+        mark: { x: 0, y: 0 },
+      };
+      pieces.push(p);
+      poses.set(id, p);
+      switchMode(p, mode);
+    }
+  }
+  function switchMode(p: Pose, mode: Mode) {
+    const b = body(p.id),
+      fixed = mode === "static" || mode === "kinematic";
+    Sleeping.set(b, false);
+    if (b.isStatic !== fixed) {
+      const { friction, restitution } = b;
+      Body.setStatic(b, fixed);
+      Object.assign(b, { friction, restitution });
+    }
+    Body.setInertia(
+      b,
+      mode === "character" || fixed ? Infinity : inertia.get(p.id)!,
+    );
+    if (fixed) Body.setVelocity(b, { x: 0, y: 0 });
+    if (mode !== "dynamic") Body.setAngularVelocity(b, 0);
+    p.mode = mode;
+  }
+  const inertia = new Map<string, number>();
+  place(tree, { x: 0, y: 0 }, 0, "");
+  let seed = options.seed ?? 1,
+    ticks = 0,
+    held: M.Constraint | undefined,
+    prior: Mode = "dynamic",
+    inside = false,
+    used = false;
+  const slack = new Map<M.Constraint, number>(),
+    pending: Contact[] = [];
+  let quiet = 0;
+  const commands: Tape["commands"] = [],
+    rules = new Set<() => void>();
+  function sync(p: Pose) {
+    const b = body(p.id);
+    Object.assign(p, b.position, {
+      angle: b.angle,
+      speed: b.isSleeping ? 0 : Body.getSpeed(b),
+    });
+  }
+  const contact = (e: M.IEventCollision<M.Engine>) => {
+    const phase = e.name === "collisionStart" ? "start" : "end";
+    for (const pair of e.pairs) {
+      const { bodyA: a, bodyB: b, collision: c } = pair;
+      const { x, y } = c.supports[0] ?? a.position,
+        speed = Vector.magnitude(Vector.sub(a.velocity, b.velocity));
+      if (phase === "start" && speed > 0.5)
+        for (const v of [a, b]) {
+          const p = get(v.label);
+          p.mark = Vector.rotate(Vector.sub({ x, y }, v.position), -v.angle);
+          p.impact = Math.min(1, speed / 9);
+          p.heat = Math.min(1, p.heat + p.impact);
+          p.accumulation += p.impact;
+        }
+      pending.push({ a: a.label, b: b.label, phase, x, y, speed });
+    }
+  };
+  Events.on(engine, "collisionStart", contact);
+  Events.on(engine, "collisionEnd", contact);
+  function apply(c: Command) {
+    used = true;
+    quiet = 0;
+    if (c[0] !== "drag")
+      for (const other of bodies.values())
+        if (other.isSleeping) Sleeping.set(other, false);
+    switch (c[0]) {
+      case "mode":
+        if (held?.bodyB?.label === c[1]) prior = c[2];
+        else switchMode(get(c[1]), c[2]);
+        break;
+      case "move": {
+        const [, id, x, y, angle] = c,
+          b = body(id);
+        Sleeping.set(b, false);
+        if (b.isStatic) {
+          Body.setVelocity(b, Vector.sub({ x, y }, b.position));
+          Body.setAngularVelocity(b, angle - b.angle);
+        }
+        Body.setPosition(b, { x, y });
+        Body.setAngle(b, angle);
+        sync(get(id));
+        break;
+      }
+      case "velocity": {
+        const [, id, x, y, spin] = c,
+          b = body(id);
+        Sleeping.set(b, false);
+        Body.setVelocity(b, { x, y });
+        Body.setAngularVelocity(b, get(id).mode === "character" ? 0 : spin);
+        break;
+      }
+      case "rope": {
+        const [, key, a, id, length, stiffness] = c;
+        if (links.has(key)) throw Error(`Duplicate joint: ${key}`);
+        const joint = Constraint.create({
+          ...(typeof a === "string"
+            ? { bodyA: body(a) }
+            : { pointA: { ...a } }),
+          bodyB: body(id),
+          length,
+          stiffness,
+          damping: 0.07,
+        });
+        if (c[6]) slack.set(joint, stiffness);
+        links.set(key, joint);
+        Composite.add(engine.world, joint);
+        Sleeping.set(body(id), false);
+        break;
+      }
+      case "detach": {
+        const j = links.get(c[1]);
+        if (j) {
+          Composite.remove(engine.world, j);
+          slack.delete(j);
+          links.delete(c[1]);
+          for (const b of [j.bodyA, j.bodyB]) if (b) Sleeping.set(b, false);
+        }
+        break;
+      }
+      case "grab": {
+        const [, id, x, y] = c,
+          b = body(id);
+        if (held) drop(0, 0);
+        prior = get(id).mode;
+        switchMode(get(id), prior === "character" ? prior : "dynamic");
+        held = Constraint.create({
+          pointA: { x, y },
+          bodyB: b,
+          pointB: Vector.sub({ x, y }, b.position),
+          length: 0,
+          stiffness: 0.18,
+          damping: 0.25,
+        });
+        Composite.add(engine.world, held);
+        break;
+      }
+      case "drag":
+        if (held) {
+          held.pointA = { x: c[1], y: c[2] };
+          Sleeping.set(held.bodyB!, false);
+        }
+        break;
+      case "release":
+        drop(c[1], c[2]);
+        break;
+    }
+    if (!inside) {
+      if (options.record) commands.push([ticks, c]);
+      wakes.forEach((fn) => fn());
+    }
+  }
+  function drop(x: number, y: number) {
+    if (!held) return;
+    const b = held.bodyB!;
+    Composite.remove(engine.world, held);
+    held = undefined;
+    switchMode(get(b.label), prior);
+    if (!b.isStatic) Body.setVelocity(b, { x, y });
+  }
+  function step(count = 1) {
+    for (let i = 0; i < count; i++) {
+      inside = true;
+      try {
+        rules.forEach((fn) => fn());
+        for (const [joint, k] of slack) {
+          const next = (b: M.Body) => Vector.add(b.position, b.velocity);
+          const taut =
+            Vector.magnitude(
+              Vector.sub(
+                joint.bodyA ? next(joint.bodyA) : joint.pointA,
+                next(joint.bodyB!),
+              ),
+            ) >=
+            joint.length - 0.35;
+          joint.stiffness = taut ? k : 0;
+          joint.damping = taut ? 0.07 : 0;
+        }
+        Engine.update(engine, 1000 / 60);
+        ticks++;
+        quiet++;
+        for (const p of pieces) {
+          const b = body(p.id);
+          if (
+            Math.hypot(p.x - b.position.x, p.y - b.position.y) > 0.015 ||
+            Math.abs(p.angle - b.angle) > 0.0005
+          )
+            quiet = 0;
+          sync(p);
+          if (b.isStatic) {
+            Body.setVelocity(b, { x: 0, y: 0 });
+            Body.setAngularVelocity(b, 0);
+          }
+          p.heat = Math.max(0, p.heat - 0.012);
+          p.impact = Math.max(0, p.impact - 0.05);
+        }
+        for (const e of pending.splice(0)) listeners.forEach((fn) => fn(e));
+      } finally {
+        inside = false;
+      }
+    }
+  }
+  function listen<T>(set: Set<T>, fn: T) {
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+    };
+  }
+  return {
+    pieces,
+    get,
+    step,
+    get tick() {
+      return ticks;
+    },
+    get held() {
+      return held?.bodyB?.label;
+    },
+    get active() {
+      return (
+        rules.size > 0 ||
+        !!held ||
+        pieces.some(
+          (p) =>
+            p.heat > 0 ||
+            (quiet < 90 && !body(p.id).isStatic && !body(p.id).isSleeping),
+        )
+      );
+    },
+    random: () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
+    onStep: (fn: () => void) => {
+      const off = listen(rules, fn);
+      wakes.forEach((wake) => wake());
+      return off;
+    },
+    onWake: (fn: () => void) => listen(wakes, fn),
+    onContact: (fn: (e: Contact) => void) => listen(listeners, fn),
+    mode: (id: string, m: Mode) => apply(["mode", id, m]),
+    move: (id: string, x: number, y: number, angle = get(id).angle) =>
+      apply(["move", id, x, y, angle]),
+    velocity: (id: string, x: number, y: number, spin = 0) =>
+      apply(["velocity", id, x, y, spin]),
+    rope: (
+      key: string,
+      a: Anchor,
+      id: string,
+      length: number,
+      stiffness = 0.85,
+      loose = true,
+    ) =>
+      apply([
+        "rope",
+        key,
+        typeof a === "string" ? a : { ...a },
+        id,
+        length,
+        stiffness,
+        loose,
+      ]),
+    detach: (key: string) => apply(["detach", key]),
+    grab: (id: string, x: number, y: number) => apply(["grab", id, x, y]),
+    drag: (x: number, y: number) => apply(["drag", x, y]),
+    release: (x = 0, y = 0) => apply(["release", x, y]),
+    record: (): Tape => ({ ticks, commands: structuredClone(commands) }),
+    replay(t: Tape) {
+      if (ticks || used)
+        throw Error("Replay needs a fresh scene without setup commands");
+      for (const [at, c] of t.commands) {
+        step(at - ticks);
+        apply(c);
+      }
+      step(t.ticks - ticks);
+    },
+  };
+}
