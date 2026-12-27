@@ -1,6 +1,7 @@
 import type { Pose, Scene } from "./index.js";
 export type Material = {
   shader: string;
+  padding?: number;
   data?: (p: Pose) => [number, number, number, number];
 };
 export function mount(
@@ -12,6 +13,7 @@ export function mount(
     materials: Record<string, Material>;
     paused?: boolean;
     onPause?: (value: boolean) => void;
+    pickTolerance?: number;
     grab?: (p: Pose) => boolean;
   },
 ) {
@@ -47,8 +49,8 @@ export function mount(
       if (programs.has(shader)) continue;
       const v = compile(
         g.VERTEX_SHADER,
-        `uniform vec4 box;uniform vec3 view;out vec2 uv,world;
- void main(){uv=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;float a=cos(view.z),b=sin(view.z);world=box.xy+mat2(a,b,-b,a)*(uv*box.zw*.5);gl_Position=vec4((world/view.xy*2.-1.)*vec2(1,-1),0,1);}`,
+        `uniform float swPadding;uniform vec4 box;uniform vec3 view;out vec2 uv,world;
+ void main(){uv=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;uv*=1.+2.*swPadding/box.zw;float a=cos(view.z),b=sin(view.z);world=box.xy+mat2(a,b,-b,a)*(uv*box.zw*.5);gl_Position=vec4((world/view.xy*2.-1.)*vec2(1,-1),0,1);}`,
       );
       const f = compile(
         g.FRAGMENT_SHADER,
@@ -66,7 +68,7 @@ export function mount(
       uniforms.set(
         program,
         new Map(
-          ["box", "view", "state", "mark", "data"].map((key) => [
+          ["swPadding", "box", "view", "state", "mark", "data"].map((key) => [
             key,
             g.getUniformLocation(program, key),
           ]),
@@ -94,6 +96,7 @@ export function mount(
       const program = programs.get(m.shader)!;
       g.useProgram(program);
       const loc = (key: string) => uniforms.get(program)!.get(key)!;
+      g.uniform1f(loc("swPadding"), m.padding ?? 0);
       g.uniform4f(loc("box"), p.x, p.y, p.w, p.h);
       g.uniform3f(loc("view"), w, h, p.angle);
       g.uniform4f(loc("state"), p.speed, p.impact, p.heat, p.accumulation);
@@ -151,7 +154,9 @@ export function mount(
     (e) => {
       if (paused || pointer !== undefined || e.button !== 0) return;
       const [x, y] = position(e);
-      let best = (24 * w) / canvas.clientWidth,
+      let best =
+          ((options.pickTolerance ?? 24) * w) /
+          canvas.getBoundingClientRect().width,
         chosen: Pose | undefined;
       for (const p of [...s.pieces].reverse()) {
         if (!(options.grab?.(p) ?? p.mode !== "static")) continue;
@@ -212,8 +217,10 @@ export function mount(
     const id = pointer;
     pointer = undefined;
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
-    if (e?.type === "pointerup" && e.timeStamp - time < 90) s.release(vx, vy);
-    else s.release();
+    if (e?.type !== "pointerup") return s.cancel();
+    const [x, y] = position(e),
+      recent = e.timeStamp - time < 90;
+    s.release(recent ? vx : 0, recent ? vy : 0, { x, y });
   }
   for (const name of [
     "pointerup",

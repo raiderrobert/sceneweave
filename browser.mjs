@@ -149,9 +149,19 @@ try {
     console.log("rest", settled[0]);
     assert.equal(settled[1], false, JSON.stringify(settled));
     await page.waitForTimeout(160);
-    const idle = await page.evaluate(() => sim.tick);
+    const idle = await page.evaluate(() => {
+      window.draws = 0;
+      const g = document.querySelector("canvas").getContext("webgl2"),
+        draw = g.drawArrays.bind(g);
+      g.drawArrays = (...args) => {
+        draws++;
+        draw(...args);
+      };
+      return sim.tick;
+    });
     await page.waitForTimeout(250);
     assert.equal(await page.evaluate(() => sim.tick), idle);
+    assert.equal(await page.evaluate(() => draws), 0);
     await click("Reset");
     await click("Play");
     await page.waitForTimeout(40);
@@ -178,6 +188,10 @@ try {
     await click("Reset");
     await click("Play");
     await page.waitForTimeout(60);
+    await page.evaluate(() => {
+      window.releases = [];
+      sim.onRelease((e) => releases.push(e.id));
+    });
     for (const type of [
       "pointercancel",
       "lostpointercapture",
@@ -207,6 +221,7 @@ try {
       assert.equal(await page.evaluate(() => sim.held), undefined, type);
       await page.mouse.up();
     }
+    assert.deepEqual(await page.evaluate(() => releases), []);
     const tick = await page.evaluate(() => sim.tick);
     await page.waitForTimeout(120);
     assert.equal(await page.evaluate(() => sim.tick), tick);
@@ -239,6 +254,83 @@ try {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.waitForTimeout(100);
     assert(await page.evaluate(() => surface.paused));
+    await page.evaluate(() => surface.destroy());
+    assert.deepEqual(errors, []);
+    const pixel = await page.evaluate(() => {
+      const c = document.querySelector("canvas");
+      const s = scene(
+        [
+          { id: "ring", x: 50, y: 75, r: 10, material: "halo" },
+          { id: "wall", x: 69, y: 75, w: 4, h: 30, mode: "static" },
+        ],
+        { gravity: 0 },
+      );
+      window.contacts = 0;
+      s.onContact(() => contacts++);
+      s.onRelease(({ id, x, y, vx, vy, preventDefault }) => {
+        preventDefault();
+        releases.push({ id, x, y, vx, vy });
+      });
+      const v = mount(c, s, {
+        width: 300,
+        height: 150,
+        paused: false,
+        pickTolerance: 0,
+        materials: {
+          halo: {
+            padding: 10,
+            shader: "void main(){color=vec4(uv.x>1.?1.:0.,0.,0.,1.);}",
+          },
+        },
+      });
+      Object.assign(window, { sim: s, surface: v });
+      s.step(5);
+      v.draw();
+      const g = c.getContext("webgl2"),
+        rgba = new Uint8Array(4);
+      g.readPixels(
+        (65 * c.width) / 300,
+        c.height / 2,
+        1,
+        1,
+        g.RGBA,
+        g.UNSIGNED_BYTE,
+        rgba,
+      );
+      return [Array.from(rgba), contacts, s.get("ring").x];
+    });
+    assert.deepEqual(pixel, [[255, 0, 0, 255], 0, 50]);
+    const box = await canvas.boundingBox();
+    const point = (x, id) => ({ x: box.x + x, y: box.y + 75, id });
+    const touch = (type, ...touchPoints) =>
+      client.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await page.mouse.move(box.x + 65, box.y + 75);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => sim.held), undefined);
+    await page.mouse.up();
+    if (phone) {
+      await page.evaluate(() => {
+        window.lifts = [];
+        window.addEventListener("pointerup", (e) => lifts.push(e.isPrimary));
+      });
+      await touch("touchStart", point(50, 1));
+      await touch("touchStart", point(50, 1), point(100, 2));
+      await touch("touchEnd", point(100, 2));
+      assert.deepEqual(await page.evaluate(() => lifts), [false]);
+      assert.equal(await page.evaluate(() => sim.held), "ring");
+      await touch("touchEnd");
+    } else {
+      await page.mouse.move(box.x + 50, box.y + 75);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 55, box.y + 75);
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+    }
+    const events = await page.evaluate(() => releases);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].id, "ring");
+    assert(Math.abs(events[0].x - (phone ? 50 : 55)) < 0.1);
+    assert.equal(events[0].vx, 0);
     await page.evaluate(() => surface.destroy());
     assert.deepEqual(errors, []);
     await page.close();

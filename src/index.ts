@@ -43,6 +43,12 @@ export type Contact = Point & {
   phase: "start" | "end";
   speed: number;
 };
+export type Release = Point & {
+  id: string;
+  vx: number;
+  vy: number;
+  preventDefault(): void;
+};
 type Anchor = Point | string;
 type Command =
   | ["mode", string, Mode]
@@ -52,7 +58,8 @@ type Command =
   | ["detach", string]
   | ["grab", string, number, number]
   | ["drag", number, number]
-  | ["release", number, number];
+  | ["release", number, number, Point?]
+  | ["cancel"];
 export type Tape = { ticks: number; commands: [number, Command][] };
 export type Scene = ReturnType<typeof scene>;
 export function scene(
@@ -65,6 +72,7 @@ export function scene(
     bodies = new Map<string, M.Body>(),
     poses = new Map<string, Pose>(),
     links = new Map<string, M.Constraint>(),
+    releases = new Set<(e: Release) => void>(),
     listeners = new Set<(e: Contact) => void>(),
     wakes = new Set<() => void>();
   const body = (id: string) => {
@@ -239,7 +247,7 @@ export function scene(
       case "grab": {
         const [, id, x, y] = c,
           b = body(id);
-        if (held) drop(0, 0);
+        if (held) drop();
         prior = get(id).mode;
         switchMode(get(id), prior === "character" ? prior : "dynamic");
         held = Constraint.create({
@@ -259,9 +267,40 @@ export function scene(
           Sleeping.set(held.bodyB!, false);
         }
         break;
-      case "release":
-        drop(c[1], c[2]);
+      case "cancel":
+        if (held) stopGrip(drop()!);
         break;
+      case "release": {
+        if (!held) break;
+        const [, vx, vy, point = held.pointA] = c;
+        const b = drop()!;
+        const spin = Body.getAngularVelocity(b);
+        Body.setAngularVelocity(b, 0);
+        let prevented = false;
+        const event: Release = {
+          id: b.label,
+          x: point.x,
+          y: point.y,
+          vx,
+          vy,
+          preventDefault() {
+            prevented = true;
+          },
+        };
+        const nested = inside;
+        inside = true;
+        try {
+          releases.forEach((fn) => fn(event));
+        } finally {
+          inside = nested;
+        }
+        if (prevented || b.isStatic) clearGripImpulse(b);
+        else {
+          Body.setVelocity(b, { x: vx, y: vy });
+          if (get(b.label).mode === "dynamic") Body.setAngularVelocity(b, spin);
+        }
+        break;
+      }
     }
     used = true;
     quiet = 0;
@@ -273,13 +312,25 @@ export function scene(
       wakes.forEach((fn) => fn());
     }
   }
-  function drop(x: number, y: number) {
+  function clearGripImpulse(b: M.Body) {
+    Object.assign(
+      (b as M.Body & { constraintImpulse: Point & { angle: number } })
+        .constraintImpulse,
+      { x: 0, y: 0, angle: 0 },
+    );
+  }
+  function stopGrip(b: M.Body) {
+    clearGripImpulse(b);
+    Body.setAngularVelocity(b, 0);
+  }
+  function drop() {
     if (!held) return;
     const b = held.bodyB!;
     Composite.remove(engine.world, held);
     held = undefined;
     switchMode(get(b.label), prior);
-    if (!b.isStatic) Body.setVelocity(b, { x, y });
+    if (!b.isStatic) Body.setVelocity(b, { x: 0, y: 0 });
+    return b;
   }
   function step(count = 1) {
     for (let i = 0; i < count; i++) {
@@ -359,6 +410,7 @@ export function scene(
       return off;
     },
     onWake: (fn: () => void) => listen(wakes, fn),
+    onRelease: (fn: (e: Release) => void) => listen(releases, fn),
     onContact: (fn: (e: Contact) => void) => listen(listeners, fn),
     mode: (id: string, m: Mode) => apply(["mode", id, m]),
     move: (id: string, x: number, y: number, angle = get(id).angle) =>
@@ -385,7 +437,13 @@ export function scene(
     detach: (key: string) => apply(["detach", key]),
     grab: (id: string, x: number, y: number) => apply(["grab", id, x, y]),
     drag: (x: number, y: number) => apply(["drag", x, y]),
-    release: (x = 0, y = 0) => apply(["release", x, y]),
+    release: (vx = 0, vy = 0, point?: Point) =>
+      apply(
+        point
+          ? ["release", vx, vy, { x: point.x, y: point.y }]
+          : ["release", vx, vy],
+      ),
+    cancel: () => apply(["cancel"]),
     record: (): Tape => ({ ticks, commands: structuredClone(commands) }),
     replay(t: Tape) {
       if (ticks || used)

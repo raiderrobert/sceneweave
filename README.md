@@ -6,7 +6,7 @@ Build a little physical scene in TypeScript. Run the rules without a browser, or
 
 ## Embed a scene
 
-Install the private tarball with `pnpm add ./sceneweave-0.1.0.tgz`. Use a bundler that handles ESM and CommonJS. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
+Install the private tarball with `pnpm add ./sceneweave-0.2.0.tgz`. Use a bundler that handles ESM and CommonJS. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
 
 ```ts
 import { scene } from 'sceneweave'
@@ -34,12 +34,47 @@ const view = mount(document.querySelector('canvas')!, world, {
 
 Call `world.detach('cord')` to drop the bead. Call `view.destroy()` when removing the canvas. `view.pause(true)` stops animation and cancels a grab. `view.pause(false)` resumes. Offer a Play button for people who prefer reduced motion. The view sleeps when the scene settles and pauses when hidden. Use one view per world. No browser? Call `world.step(60)` for one second instead.
 
+## Handle a release
+
+Set `pickTolerance: 0` in `mount` to require a hit on the piece. The default reach is 24 CSS pixels beyond the shape. Set `padding: 12` alongside a material’s `shader` to draw 12 world units farther on each side. Padding rotates with the piece and never changes picking or collisions. The original edges still have UV coordinates ±1. Draw outside that range for a glow or an overhang. Remove any shader discard that would clip it.
+
+Register release rules when you create the world, including on a fresh world for replay. For example, guide a slow drop for half a second, then let gravity take over:
+
+```ts
+const guides = new Map<string, () => void>()
+world.onRelease(({ id, x, y, vx, vy, preventDefault }) => {
+  guides.get(id)?.()
+  if (Math.hypot(vx, vy) > 1) return
+  preventDefault()
+  world.mode(id, 'kinematic')
+  let frame = 0
+  const stop = () => {
+    unsubscribe()
+    guides.delete(id)
+    world.mode(id, 'dynamic')
+  }
+  const unsubscribe = world.onStep(() => {
+    if (world.held === id) return stop()
+    world.move(id, x, y - ++frame)
+    if (frame === 30) {
+      stop()
+      world.velocity(id, 0, 0)
+    }
+  })
+  guides.set(id, stop)
+})
+```
+
+The hook runs synchronously after the grip ends and the prior mode returns, before the throw. It returns an unsubscribe function. The point is the pointer-up location in world coordinates, not the body center. Velocity is the proposed throw in world units per tick, zero after a 90 ms pause. Call `preventDefault()` to suppress the throw and set your own motion. For custom input use `world.release(vx, vy, { x, y })`; omit the point to use the last grab or drag target. Use `world.cancel()` to drop without running release rules or throwing. The view cancels on lost capture, pointer cancellation, Escape, blur, pause, hiding or teardown.
+
+The tape stores the input, not the callback or its effects. Replay runs your release rule once, including any temporary step or contact rules it installs. A tape ending mid-animation can continue with `step()`. Registering a temporary rule outside a replayed callback does **not** record it. Keep decisions synchronous and based on scene state, event fields and seeded randomness. If a rule throws, discard the world and its tape: a partially applied command cannot be replayed reliably. Old two-velocity release commands still work.
+
 ## Authoring notes
 
 - Positions are centers, positive y points down, and angles are radians. Velocity and spin are per 1/60 s tick. A group applies its transform once. Reuse a function returning `Piece` under distinct IDs. `rope(key, anchorOrId, id, length)` sets an approximate maximum length. Pass `0.85, false` after length for a fixed distance. Joints connect centers. Slack uses a small tolerance; this is not a continuous solver. Use thick barriers and moderate speeds.
 - `mode(id, mode)` keeps the pose. `static` stays put; `kinematic` follows `move`; `character` falls but stays upright relative to its initial angle; `dynamic` can roll. A grip temporarily gives the pointer control. Use `grab`, `drag` and `release(vx, vy)` for custom input. Pointer cancellation stops the throw, not gravity.
 - `get(id)` gives a live pose. Treat it as read-only. `onStep` runs before physics. `onContact` reports `start` and `end` after the solver with IDs, a world point and relative speed. Both return unsubscribe functions. Run seeded rules here with `world.random()`. A registered step rule keeps the clock running. Unsubscribe it when the animation ends so the view can rest.
-- Materials draw in creation order. Unmatched pieces are invisible. Set `decorative: true` on noncolliding art. Write a GLSL ES 3 fragment `main` assigning `color`. Inputs: local `uv` from −1 to 1, `world` coordinates, `state` (speed, impact, heat, accumulated impact), `mark` (latest impact in local UV) and optional `data` from a four-number callback. See `demo/main.ts` for moving light and surface marks.
+- Materials draw in creation order. Unmatched pieces are invisible. Set `decorative: true` on noncolliding art. Write a GLSL ES 3 fragment `main` assigning `color`. Inputs: local `uv` from −1 to 1 across the physical box, `world` coordinates, `state` (speed, impact, heat, accumulated impact), `mark` (latest impact in local UV) and optional `data` from a four-number callback. See `demo/main.ts` for moving light and surface marks.
 - With `record: true`, `const tape = world.record()` copies external commands and tick count. Run `make().replay(tape)` with the same starting pieces, seed, registered rules, runtime and pinned solver. Set up joints and motion only once: those commands are already on the tape. Don't depend on wall time or random calls outside the rules. Cross-engine bit equality isn't guaranteed. Recording consumes memory until the scene is discarded.
 
 ## Develop
