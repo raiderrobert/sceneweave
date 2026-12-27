@@ -1,6 +1,6 @@
 # Sceneweave Implementation Plan
 
-Goal: let an author build and replay a small physical scene without a browser, then add light and input to one canvas. The first audience is web developers trying a private, offline kinetic sculpture. Use engraved metal and mineral textures, deep ink and amber, large touch targets and a still composition by default for reduced motion.
+Goal: let an author build and replay a small physical scene without a browser, then add light and input to one canvas. The first audience is web developers trying an offline kinetic sculpture. Use engraved metal and mineral textures, deep ink and amber, large touch targets and a still composition by default for reduced motion.
 
 - [x] Measure browser entries before picking a solver.
 - [x] Test transforms, contacts, handoffs, ropes and replay, then implement a fixed-step world. Groups place pieces; constraints bind them after placement.
