@@ -6,7 +6,7 @@ Build a little physical scene in TypeScript. Run the rules without a browser, or
 
 ## Embed a scene
 
-Install the private tarball with `pnpm add ./sceneweave-0.2.1.tgz`. Bundlers that select the `browser` export get ESM with Matter.js bundled. Node uses the installed Matter.js dependency. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
+Install the private tarball with `pnpm add ./sceneweave-0.3.0.tgz`. Bundlers that select the `browser` export get ESM with Matter.js bundled. Node uses the installed Matter.js dependency. Set the canvas size in CSS, for example `canvas { width: min(100%, 320px); aspect-ratio: 4 / 3; }`. Match that ratio to the world. Only the canvas handles drags.
 
 ```ts
 import { scene } from 'sceneweave'
@@ -69,6 +69,21 @@ The hook runs synchronously after the grip ends and the prior mode returns, befo
 
 The tape stores the input, not the callback or its effects. Replay runs your release rule once, including any temporary step or contact rules it installs. A tape ending mid-animation can continue with `step()`. Registering a temporary rule outside a replayed callback does **not** record it. Keep decisions synchronous and based on scene state, event fields and seeded randomness. If a rule throws, discard the world and its tape: a partially applied command cannot be replayed reliably. Old two-velocity release commands still work.
 
+## Keep pieces inside a rectangle
+
+```ts
+const world = scene(pieces, {
+  bounds: { left: 0, top: 0, right: 640, bottom: 480 },
+  record: true,
+})
+```
+
+Bounds are optional. They keep circles and rotated boxes inside the rectangle at creation, on `move`, and at each tick, including while dragging. They apply to dynamic, character and kinematic pieces. Static scenery and decorative pieces can extend past the edges. Use the same bounds for replay.
+
+An edge stops outward motion but allows sliding. Bounds don’t generate contacts or bounce. Keep physical walls if you need those effects. If a rotation would make a box too large to fit, the simulation keeps its previous angle and stops the spin. Creating a movable piece or requesting a pose that cannot fit throws. A fast pusher or crowded scene can still leave pieces overlapping for several ticks. Bounded circles use a 32-sided collision hull around the specified radius so they can touch a wall flush with an edge. Bounds don’t prevent tunneling through interior obstacles.
+
+To hand control back, call `mode(id, 'dynamic')` then `velocity(id, vx, vy, spin)` before the next step. Gravity and contacts still affect that step. Sceneweave discards the old contact impulses and spreads large overlap corrections over several ticks without limiting throw speed. Replays across solver versions can differ.
+
 ## Authoring notes
 
 - Positions are centers, positive y points down, and angles are radians. Velocity and spin are per 1/60 s tick. A group applies its transform once. Reuse a function returning `Piece` under distinct IDs. `rope(key, anchorOrId, id, length)` sets an approximate maximum length. Pass `0.85, false` after length for a fixed distance. Joints connect centers. Slack uses a small tolerance; this is not a continuous solver. Use thick barriers and moderate speeds.
@@ -79,4 +94,4 @@ The tape stores the input, not the callback or its effects. Replay runs your rel
 
 ## Develop
 
-Use Node 24+ and pnpm 12. Run `pnpm install`, `pnpm exec tsc --noEmit`, `pnpm build`, `pnpm test`, then `pnpm browser` (installed Chrome). Build writes `preview/eclipse.html`; the browser checks save stills there. `pnpm pack --pack-destination preview` packages the built library without the demo. Run `pnpm check:package preview/sceneweave-0.2.1.tgz` to install the tarball in a temporary project, check Node imports, and load a lazy scene in a Vite production build in Chrome. See [PLAN.md](PLAN.md) for solver measurements.
+Use Node 24+ and pnpm 12. Run `pnpm install`, `pnpm exec tsc --noEmit`, `pnpm build`, `pnpm test`, then `pnpm stress` and `pnpm browser` (installed Chrome). Build writes `preview/eclipse.html`; the browser checks save stills there. `pnpm pack --pack-destination preview` packages the built library without the demo. Run `pnpm check:package preview/sceneweave-0.3.0.tgz` to install the tarball in a temporary project, check Node imports, and load a lazy scene in a Vite production build in Chrome. See [PLAN.md](PLAN.md) for solver measurements.

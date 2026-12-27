@@ -1,4 +1,13 @@
 import M from "matter-js";
+import {
+  contain,
+  limits,
+  project,
+  resetContacts,
+  recover,
+  type Bounds,
+} from "./physics.js";
+export type { Bounds } from "./physics.js";
 const {
   Body,
   Bodies,
@@ -64,10 +73,28 @@ export type Tape = { ticks: number; commands: [number, Command][] };
 export type Scene = ReturnType<typeof scene>;
 export function scene(
   tree: Piece[],
-  options: { seed?: number; record?: boolean; gravity?: number } = {},
+  options: {
+    seed?: number;
+    record?: boolean;
+    gravity?: number;
+    bounds?: Bounds;
+  } = {},
 ) {
   const engine = Engine.create({ enableSleeping: true });
   engine.gravity.y = options.gravity ?? 1;
+  const bounds = options.bounds && { ...options.bounds };
+  if (
+    bounds &&
+    (![bounds.left, bounds.right, bounds.top, bounds.bottom].every(
+      Number.isFinite,
+    ) ||
+      bounds.left >= bounds.right ||
+      bounds.top >= bounds.bottom)
+  )
+    throw Error("Invalid scene bounds");
+  const recovering = new Map<M.Body, Point>();
+  const bounded = (b: M.Body) =>
+    b.collisionFilter.mask !== 0 && get(b.label).mode !== "static";
   const pieces: Pose[] = [],
     bodies = new Map<string, M.Body>(),
     poses = new Map<string, Pose>(),
@@ -103,7 +130,11 @@ export function scene(
         r = "r" in n ? n.r : 0,
         w = "w" in n ? n.w : 2 * r,
         h = "h" in n ? n.h : 2 * r;
-      const b = r ? Bodies.circle(x, y, r) : Bodies.rectangle(x, y, w, h);
+      const b = !r
+        ? Bodies.rectangle(x, y, w, h)
+        : bounds && !n.decorative
+          ? Bodies.polygon(x, y, 32, r / Math.cos(Math.PI / 32))
+          : Bodies.circle(x, y, r);
       inertia.set(id, b.inertia);
       if (n.decorative) b.collisionFilter.mask = 0;
       b.label = id;
@@ -133,10 +164,21 @@ export function scene(
       switchMode(p, mode);
     }
   }
+  function requireFit(p: Pose) {
+    const b = body(p.id);
+    if (bounds && b.collisionFilter.mask !== 0 && !limits(bounds, p, b.angle))
+      throw Error(`Piece does not fit bounds: ${p.id}`);
+  }
   function switchMode(p: Pose, mode: Mode) {
     const b = body(p.id),
       fixed = mode === "static" || mode === "kinematic";
+    if (mode !== "static") requireFit(p);
     Sleeping.set(b, false);
+    if (p.mode !== mode) {
+      resetContacts(engine, b);
+      if (b.isStatic && !fixed) recovering.set(b, { ...b.position });
+      else recovering.delete(b);
+    }
     if (b.isStatic !== fixed) {
       const { friction, restitution } = b;
       Body.setStatic(b, fixed);
@@ -149,12 +191,17 @@ export function scene(
     if (fixed) Body.setVelocity(b, { x: 0, y: 0 });
     if (mode !== "dynamic") Body.setAngularVelocity(b, 0);
     p.mode = mode;
+    if (bounds && bounded(b)) {
+      contain(bounds, p, b);
+      sync(p);
+    }
   }
   const inertia = new Map<string, number>();
   place(tree, { x: 0, y: 0 }, 0, "");
   let seed = options.seed ?? 1,
     ticks = 0,
     held: M.Constraint | undefined,
+    pointer: Point = { x: 0, y: 0 },
     prior: Mode = "dynamic",
     inside = false,
     used = false;
@@ -196,15 +243,43 @@ export function scene(
         else switchMode(get(c[1]), c[2]);
         break;
       case "move": {
-        const [, id, x, y, angle] = c,
+        const [, id, tx, ty, angle] = c,
           b = body(id);
+        let target = { x: tx, y: ty };
+        if (bounds && bounded(b)) {
+          const l = limits(bounds, get(id), angle);
+          if (!l) throw Error(`Piece does not fit bounds: ${id}`);
+          target = project(l, target);
+        }
+        const { x, y } = target;
         Sleeping.set(b, false);
         if (b.isStatic) {
+          if (
+            (x !== b.position.x || y !== b.position.y || angle !== b.angle) &&
+            engine.pairs.list.some(
+              (pair: M.Pair) =>
+                (pair.bodyA === b || pair.bodyB === b) &&
+                pair.separation > pair.slop + 0.5,
+            )
+          ) {
+            for (const neighbor of resetContacts(engine, b))
+              if (!neighbor.isStatic)
+                recovering.set(neighbor, { ...neighbor.position });
+          }
           Body.setVelocity(b, Vector.sub({ x, y }, b.position));
           Body.setAngularVelocity(b, angle - b.angle);
         }
         Body.setPosition(b, { x, y });
         Body.setAngle(b, angle);
+        if (!bounds && b.isStatic && b.collisionFilter.mask !== 0) {
+          for (const other of bodies.values())
+            if (
+              !other.isStatic &&
+              other.collisionFilter.mask !== 0 &&
+              M.Bounds.overlaps(b.bounds, other.bounds)
+            )
+              recovering.set(other, { ...other.position });
+        }
         sync(get(id));
         break;
       }
@@ -247,9 +322,14 @@ export function scene(
       case "grab": {
         const [, id, x, y] = c,
           b = body(id);
-        if (held) drop();
+        if (held) {
+          requireFit(get(id));
+          drop();
+        }
         prior = get(id).mode;
         switchMode(get(id), prior === "character" ? prior : "dynamic");
+        pointer = { x, y };
+        recovering.delete(b);
         held = Constraint.create({
           pointA: { x, y },
           bodyB: b,
@@ -263,16 +343,16 @@ export function scene(
       }
       case "drag":
         if (held) {
-          held.pointA = { x: c[1], y: c[2] };
+          pointer = { x: c[1], y: c[2] };
           Sleeping.set(held.bodyB!, false);
         }
         break;
       case "cancel":
-        if (held) stopGrip(drop()!);
+        if (held) Body.setAngularVelocity(drop()!, 0);
         break;
       case "release": {
         if (!held) break;
-        const [, vx, vy, point = held.pointA] = c;
+        const [, vx, vy, point = pointer] = c;
         const b = drop()!;
         const spin = Body.getAngularVelocity(b);
         Body.setAngularVelocity(b, 0);
@@ -294,8 +374,7 @@ export function scene(
         } finally {
           inside = nested;
         }
-        if (prevented || b.isStatic) clearGripImpulse(b);
-        else {
+        if (!prevented && !b.isStatic) {
           Body.setVelocity(b, { x: vx, y: vy });
           if (get(b.label).mode === "dynamic") Body.setAngularVelocity(b, spin);
         }
@@ -312,26 +391,33 @@ export function scene(
       wakes.forEach((fn) => fn());
     }
   }
-  function clearGripImpulse(b: M.Body) {
-    Object.assign(
-      (b as M.Body & { constraintImpulse: Point & { angle: number } })
-        .constraintImpulse,
-      { x: 0, y: 0, angle: 0 },
-    );
-  }
-  function stopGrip(b: M.Body) {
-    clearGripImpulse(b);
-    Body.setAngularVelocity(b, 0);
-  }
   function drop() {
     if (!held) return;
     const b = held.bodyB!;
     Composite.remove(engine.world, held);
     held = undefined;
-    switchMode(get(b.label), prior);
-    if (!b.isStatic) Body.setVelocity(b, { x: 0, y: 0 });
+    const p = get(b.label);
+    if (p.mode === prior) resetContacts(engine, b);
+    switchMode(p, prior);
+    if (!b.isStatic) {
+      recovering.set(b, { ...b.position });
+      Body.setVelocity(b, { x: 0, y: 0 });
+    }
     return b;
   }
+  Events.on(engine, "beforeSolve", () => {
+    if (bounds)
+      for (const b of bodies.values()) {
+        if (!b.isStatic && bounded(b)) recovering.set(b, { ...b.position });
+      }
+    else for (const [b, point] of recovering) Object.assign(point, b.position);
+    if (!recovering.size) return;
+    if (held) recovering.delete(held.bodyB!);
+    for (const joint of links.values()) {
+      if (joint.bodyA) recovering.delete(joint.bodyA);
+      recovering.delete(joint.bodyB!);
+    }
+  });
   function step(count = 1) {
     for (let i = 0; i < count; i++) {
       inside = true;
@@ -351,11 +437,27 @@ export function scene(
           joint.stiffness = taut ? k : 0;
           joint.damping = taut ? 0.07 : 0;
         }
+        if (held) {
+          const b = held.bodyB!;
+          held.pointA = pointer;
+          if (bounds && bounded(b)) {
+            const l = limits(bounds, get(b.label), b.angle)!;
+            held.pointA = Vector.add(
+              project(l, Vector.sub(pointer, held.pointB)),
+              held.pointB,
+            );
+          }
+        }
         Engine.update(engine, 1000 / 60);
+        for (const [b, start] of recovering)
+          if (recover(b, start, get(b.label))) resetContacts(engine, b);
+          else recovering.delete(b);
+        if (bounds) recovering.clear();
         ticks++;
         quiet++;
         for (const p of pieces) {
           const b = body(p.id);
+          if (bounds && bounded(b)) contain(bounds, p, b);
           if (
             Math.hypot(p.x - b.position.x, p.y - b.position.y) > 0.015 ||
             Math.abs(p.angle - b.angle) > 0.0005
