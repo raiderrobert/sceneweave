@@ -182,11 +182,6 @@ export function scene(
   Events.on(engine, "collisionStart", contact);
   Events.on(engine, "collisionEnd", contact);
   function apply(c: Command) {
-    used = true;
-    quiet = 0;
-    if (c[0] !== "drag")
-      for (const other of bodies.values())
-        if (other.isSleeping) Sleeping.set(other, false);
     switch (c[0]) {
       case "mode":
         if (held?.bodyB?.label === c[1]) prior = c[2];
@@ -268,6 +263,11 @@ export function scene(
         drop(c[1], c[2]);
         break;
     }
+    used = true;
+    quiet = 0;
+    if (c[0] !== "drag")
+      for (const other of bodies.values())
+        if (other.isSleeping) Sleeping.set(other, false);
     if (!inside) {
       if (options.record) commands.push([ticks, c]);
       wakes.forEach((fn) => fn());
@@ -287,7 +287,8 @@ export function scene(
       try {
         rules.forEach((fn) => fn());
         for (const [joint, k] of slack) {
-          const next = (b: M.Body) => Vector.add(b.position, b.velocity);
+          const next = (b: M.Body) =>
+            b.isStatic ? b.position : Vector.add(b.position, b.velocity);
           const taut =
             Vector.magnitude(
               Vector.sub(

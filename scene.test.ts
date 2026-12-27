@@ -19,6 +19,27 @@ it("lets a slack rope fall, sleeps on a taut tether and wakes when cut", () => {
   s.detach("r");
   expect(s.active).toBe(true);
 });
+it("does not project a kinematic anchor twice when checking slack", () => {
+  const s = scene(
+    [
+      { id: "pin", x: 0, y: 0, r: 1, mode: "kinematic" },
+      { ...ball, x: 72 },
+    ],
+    { gravity: 0 },
+  );
+  s.rope("cord", "pin", "orb", 80);
+  s.move("pin", -5, 0);
+  s.step();
+  expect(s.get("orb").x).toBeCloseTo(72);
+});
+it("does not consume a fresh world or wake sleepers on rejected input", () => {
+  const s = make();
+  expect(() => s.mode("missing", "static")).toThrow();
+  s.replay(make().record());
+  s.step(300);
+  expect(() => s.grab("missing", 0, 0)).toThrow();
+  expect(s.active).toBe(false);
+});
 it("wakes sleepers above a released support", () => {
   const s = make();
   s.step(300);
