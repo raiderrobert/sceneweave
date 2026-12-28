@@ -67,6 +67,16 @@ test.each(
   },
 );
 
+test.each([100, 200])("keeps drawing at %i ms per frame", (ms) => {
+  const { s, frame, view } = setup();
+  frame(0);
+  for (let i = 1; i <= 60; i++) {
+    frame(i * ms);
+    expect(s.tick).toBe(1 + Math.floor(i * 4.8));
+  }
+  view.destroy();
+});
+
 test.each(["visibility", "context"])(
   "freezes the clock during %s loss and resumes without catch-up",
   (kind) => {
