@@ -424,6 +424,28 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  await page.goto(pathToFileURL("preview/guides.html").href);
+  const canvas = page.locator("canvas");
+  const box = await canvas.boundingBox();
+  for (const [name, status] of [
+    ["Resume", "arrived"],
+    ["Drop", "dropped"],
+  ]) {
+    await page.getByRole("button", { name }).click();
+    await page.waitForTimeout(1950);
+    await page.mouse.move(box.x + 215, box.y + 55);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 140, box.y + 100, { steps: 6 });
+    await page.waitForTimeout(200);
+    await page.mouse.up();
+    if (status === "arrived")
+      await page
+        .getByText("Released", { exact: true })
+        .waitFor({ timeout: 1000 });
+    await page.getByText(status, { exact: true }).waitFor({ timeout: 6000 });
+  }
+  await page.close();
 } finally {
   await browser.close();
 }

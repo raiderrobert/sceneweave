@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Catch the bead</title>
+  <style>
+    body {
+      margin: 10vh auto;
+      width: min(92%, 480px);
+      background: #101923;
+      color: #fff;
+      font: 1rem/1.5 system-ui;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 3;
+      background: #172839;
+      margin-block: 1em;
+    }
+    button {
+      font: inherit;
+      padding: 0.5em 1em;
+    }
+    output {
+      display: block;
+      margin-top: 1em;
+    }
+  </style>
+  <h1>Catch the bead</h1>
+  Choose what happens when you let go. Drag the bead before it reaches the
+  moving ring.
+  <canvas width="480" height="160"></canvas>
+  <button value="resume">Resume</button>
+  <button value="drop">Drop</button>
+  <output aria-live="polite"></output>
+  <script>
+    APP;
+  </script>
+</html>
