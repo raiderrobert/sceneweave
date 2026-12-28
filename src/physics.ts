@@ -19,11 +19,23 @@ function clearCorrections(body: M.Body) {
 }
 
 export function resetContacts(engine: M.Engine, body: M.Body) {
-  const group = new Set([body]);
+  return resetGroup(engine, new Set([body]));
+}
+
+export function resetGroup(engine: M.Engine, group: Set<M.Body>) {
   const pairs: M.Pair[] = engine.pairs.list;
+  const byBody = pairs.length > 64 ? new Map<M.Body, M.Pair[]>() : undefined;
+  if (byBody) {
+    for (const pair of pairs)
+      for (const b of [pair.bodyA, pair.bodyB]) {
+        const list = byBody.get(b);
+        if (list) list.push(pair);
+        else byBody.set(b, [pair]);
+      }
+  }
   for (const b of group) {
     clearCorrections(b);
-    for (const pair of pairs) {
+    for (const pair of byBody ? (byBody.get(b) ?? []) : pairs) {
       const { bodyA, bodyB } = pair;
       if (bodyA !== b && bodyB !== b) continue;
       for (const contact of pair.contacts)

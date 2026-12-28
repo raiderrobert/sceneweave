@@ -5,6 +5,7 @@ import {
   limits,
   project,
   resetContacts,
+  resetGroup,
   recover,
   type Bounds,
 } from "./physics.js";
@@ -591,9 +592,11 @@ export function scene(
           }
         }
         Engine.update(engine, 1000 / 60);
+        let corrected: Set<M.Body> | undefined;
         for (const [b, start] of recovering)
-          if (recover(b, start, get(b.label))) resetContacts(engine, b);
+          if (recover(b, start, get(b.label))) (corrected ??= new Set()).add(b);
           else recovering.delete(b);
+        if (corrected) resetGroup(engine, corrected);
         if (bounds) recovering.clear();
         ticks++;
         quiet++;
