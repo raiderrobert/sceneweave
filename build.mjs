@@ -35,6 +35,20 @@ const page = readFileSync("demo/index.html", "utf8").replace(
 );
 mkdirSync("preview", { recursive: true });
 writeFileSync("preview/eclipse.html", page);
+const guides = await build({
+  entryPoints: ["examples/guides.js"],
+  bundle: true,
+  minify: true,
+  write: false,
+  legalComments: "inline",
+});
+writeFileSync(
+  "preview/guides.html",
+  readFileSync("examples/guides.html", "utf8").replace(
+    "APP",
+    () => guides.outputFiles[0].text,
+  ),
+);
 console.log({
   bytes: Buffer.byteLength(page),
   gzip: gzipSync(page, { level: 9 }).length,

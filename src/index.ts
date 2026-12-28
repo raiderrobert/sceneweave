@@ -60,7 +60,19 @@ export type Release = Point & {
   preventDefault(): void;
 };
 type Anchor = Point | string;
+export type GuideEvent = { id: string; status: "arrived" | "dropped" };
+export type GuideOptions = { via?: Point; resume?: boolean };
+type Trip = GuideOptions & {
+  from: Point;
+  to: Anchor;
+  mode: Mode;
+  elapsed: number;
+  duration: number;
+};
 type Command =
+  | ["guide", string, Anchor, number, GuideOptions]
+  | ["cancelGuide", string]
+  | ["remove", string]
   | ["mode", string, Mode]
   | ["move", string, number, number, number]
   | ["velocity", string, number, number, number]
@@ -221,6 +233,7 @@ export function scene(
     const phase = e.name === "collisionStart" ? "start" : "end";
     for (const pair of e.pairs) {
       const { bodyA: a, bodyB: b, collision: c } = pair;
+      if (!bodies.has(a.label) || !bodies.has(b.label)) continue;
       const { x, y } = c.supports[0] ?? a.position,
         speed = Vector.magnitude(Vector.sub(a.velocity, b.velocity));
       if (phase === "start" && speed > 0.5)
@@ -236,53 +249,163 @@ export function scene(
   };
   Events.on(engine, "collisionStart", contact);
   Events.on(engine, "collisionEnd", contact);
+  const trips = new Map<string, Trip>(),
+    guideListeners = new Set<(event: GuideEvent) => void>(),
+    outcomes: GuideEvent[] = [];
+  function finish(id: string, status: GuideEvent["status"] = "dropped") {
+    const trip = trips.get(id);
+    if (!trip) return;
+    trips.delete(id);
+    quiet = 0;
+    const p = get(id);
+    if (held?.bodyB?.label === id) prior = trip.mode;
+    else {
+      switchMode(p, trip.mode);
+      const b = body(id);
+      Body.setVelocity(b, { x: 0, y: 0 });
+      Body.setAngularVelocity(b, 0);
+      sync(p, b);
+    }
+    outcomes.push({ id, status });
+  }
+  function notify() {
+    const nested = inside;
+    inside = true;
+    try {
+      for (const event of outcomes.splice(0))
+        guideListeners.forEach((fn) => fn(event));
+    } finally {
+      inside = nested;
+    }
+  }
+  function move(id: string, tx: number, ty: number, angle: number) {
+    const b = body(id);
+    let target = { x: tx, y: ty };
+    if (bounds && bounded(b)) {
+      const l = limits(bounds, get(id), angle);
+      if (!l) throw Error(`Piece does not fit bounds: ${id}`);
+      target = project(l, target);
+    }
+    const { x, y } = target;
+    Sleeping.set(b, false);
+    if (b.isStatic) {
+      if (
+        (x !== b.position.x || y !== b.position.y || angle !== b.angle) &&
+        engine.pairs.list.some(
+          (pair: M.Pair) =>
+            (pair.bodyA === b || pair.bodyB === b) &&
+            pair.separation > pair.slop + 0.5,
+        )
+      ) {
+        for (const neighbor of resetContacts(engine, b))
+          if (!neighbor.isStatic)
+            recovering.set(neighbor, { ...neighbor.position });
+      }
+      Body.setVelocity(b, Vector.sub({ x, y }, b.position));
+      Body.setAngularVelocity(b, angle - b.angle);
+    }
+    Body.setPosition(b, { x, y });
+    Body.setAngle(b, angle);
+    if (!bounds && b.isStatic && b.collisionFilter.mask !== 0) {
+      for (const other of bodies.values())
+        if (
+          !other.isStatic &&
+          other.collisionFilter.mask !== 0 &&
+          M.Bounds.overlaps(b.bounds, other.bounds)
+        )
+          recovering.set(other, { ...other.position });
+    }
+    sync(get(id));
+  }
+  function advanceGuides() {
+    const visited = new Set<string>();
+    function advance(id: string) {
+      const trip = trips.get(id);
+      if (!trip || held?.bodyB?.label === id || visited.has(id)) return;
+      visited.add(id);
+      const { from, to, via, duration } = trip;
+      if (typeof to === "string") advance(to);
+      const dest = typeof to === "string" ? get(to) : to;
+      const t = ++trip.elapsed / duration,
+        u = 1 - t;
+      function at(k: keyof Point) {
+        return via
+          ? u * u * from[k] + 2 * u * t * via[k] + t * t * dest[k]
+          : u * from[k] + t * dest[k];
+      }
+      move(id, at("x"), at("y"), get(id).angle);
+      for (const other of bodies.values())
+        if (other.isSleeping) Sleeping.set(other, false);
+      if (t === 1) finish(id, "arrived");
+    }
+    for (const id of trips.keys()) advance(id);
+  }
   function apply(c: Command) {
     switch (c[0]) {
+      case "guide": {
+        const [, id, to, duration, options] = c,
+          p = get(id);
+        if (!Number.isSafeInteger(duration) || duration < 1)
+          throw Error("Expected a positive guide tick count");
+        if (held?.bodyB?.label === id) throw Error("Cannot guide a held piece");
+        for (const point of [to, options.via])
+          if (
+            point !== undefined &&
+            typeof point !== "string" &&
+            (!Number.isFinite(point.x) || !Number.isFinite(point.y))
+          )
+            throw Error("Invalid guide point");
+        if (typeof to === "string") {
+          get(to);
+          let target: Anchor | undefined = to;
+          while (typeof target === "string") {
+            if (target === id) throw Error("Circular guide");
+            target = trips.get(target)?.to;
+          }
+        }
+        requireFit(p);
+        finish(id);
+        const mode = p.mode;
+        switchMode(p, "kinematic");
+        sync(p);
+        trips.set(id, {
+          ...options,
+          from: { x: p.x, y: p.y },
+          to,
+          mode,
+          duration,
+          elapsed: 0,
+        });
+        break;
+      }
+      case "cancelGuide":
+        finish(c[1]);
+        break;
+      case "remove": {
+        const id = c[1],
+          b = body(id);
+        if (held?.bodyB === b) drop();
+        finish(id);
+        for (const [other, trip] of trips) if (trip.to === id) finish(other);
+        for (const [key, joint] of links)
+          if (joint.bodyA === b || joint.bodyB === b) detach(key);
+        resetContacts(engine, b);
+        Composite.remove(engine.world, b);
+        recovering.delete(b);
+        pieces.splice(pieces.indexOf(get(id)), 1);
+        poses.delete(id);
+        bodies.delete(id);
+        inertia.delete(id);
+        break;
+      }
       case "mode":
+        finish(c[1]);
         if (held?.bodyB?.label === c[1]) prior = c[2];
         else switchMode(get(c[1]), c[2]);
         break;
-      case "move": {
-        const [, id, tx, ty, angle] = c,
-          b = body(id);
-        let target = { x: tx, y: ty };
-        if (bounds && bounded(b)) {
-          const l = limits(bounds, get(id), angle);
-          if (!l) throw Error(`Piece does not fit bounds: ${id}`);
-          target = project(l, target);
-        }
-        const { x, y } = target;
-        Sleeping.set(b, false);
-        if (b.isStatic) {
-          if (
-            (x !== b.position.x || y !== b.position.y || angle !== b.angle) &&
-            engine.pairs.list.some(
-              (pair: M.Pair) =>
-                (pair.bodyA === b || pair.bodyB === b) &&
-                pair.separation > pair.slop + 0.5,
-            )
-          ) {
-            for (const neighbor of resetContacts(engine, b))
-              if (!neighbor.isStatic)
-                recovering.set(neighbor, { ...neighbor.position });
-          }
-          Body.setVelocity(b, Vector.sub({ x, y }, b.position));
-          Body.setAngularVelocity(b, angle - b.angle);
-        }
-        Body.setPosition(b, { x, y });
-        Body.setAngle(b, angle);
-        if (!bounds && b.isStatic && b.collisionFilter.mask !== 0) {
-          for (const other of bodies.values())
-            if (
-              !other.isStatic &&
-              other.collisionFilter.mask !== 0 &&
-              M.Bounds.overlaps(b.bounds, other.bounds)
-            )
-              recovering.set(other, { ...other.position });
-        }
-        sync(get(id));
+      case "move":
+        move(c[1], c[2], c[3], c[4]);
         break;
-      }
       case "velocity": {
         const [, id, x, y, spin] = c,
           b = body(id);
@@ -310,13 +433,7 @@ export function scene(
         break;
       }
       case "detach": {
-        const j = links.get(c[1]);
-        if (j) {
-          Composite.remove(engine.world, j);
-          slack.delete(j);
-          links.delete(c[1]);
-          for (const b of [j.bodyA, j.bodyB]) if (b) Sleeping.set(b, false);
-        }
+        detach(c[1]);
         break;
       }
       case "grab": {
@@ -327,7 +444,13 @@ export function scene(
           drop();
         }
         prior = get(id).mode;
-        switchMode(get(id), prior === "character" ? prior : "dynamic");
+        const trip = trips.get(id),
+          mode = trip?.mode ?? prior;
+        switchMode(get(id), mode === "character" ? mode : "dynamic");
+        if (trip) {
+          Body.setVelocity(b, { x: 0, y: 0 });
+          sync(get(id), b);
+        }
         pointer = { x, y };
         recovering.delete(b);
         held = Constraint.create({
@@ -353,7 +476,8 @@ export function scene(
       case "release": {
         if (!held) break;
         const [, vx, vy, point = pointer] = c;
-        const b = drop()!;
+        const guided = trips.has(held.bodyB!.label);
+        const b = drop(true)!;
         const spin = Body.getAngularVelocity(b);
         Body.setAngularVelocity(b, 0);
         let prevented = false;
@@ -374,13 +498,14 @@ export function scene(
         } finally {
           inside = nested;
         }
-        if (!prevented && !b.isStatic) {
+        if (!guided && !prevented && !b.isStatic && bodies.has(b.label)) {
           Body.setVelocity(b, { x: vx, y: vy });
           if (get(b.label).mode === "dynamic") Body.setAngularVelocity(b, spin);
         }
         break;
       }
     }
+    if (outcomes.length) notify();
     used = true;
     quiet = 0;
     if (c[0] !== "drag")
@@ -391,7 +516,15 @@ export function scene(
       wakes.forEach((fn) => fn());
     }
   }
-  function drop() {
+  function detach(key: string) {
+    const j = links.get(key);
+    if (!j) return;
+    Composite.remove(engine.world, j);
+    slack.delete(j);
+    links.delete(key);
+    for (const b of [j.bodyA, j.bodyB]) if (b) Sleeping.set(b, false);
+  }
+  function drop(released = false) {
     if (!held) return;
     const b = held.bodyB!;
     Composite.remove(engine.world, held);
@@ -402,6 +535,15 @@ export function scene(
     if (!b.isStatic) {
       recovering.set(b, { ...b.position });
       Body.setVelocity(b, { x: 0, y: 0 });
+    }
+    const trip = trips.get(p.id);
+    if (trip) {
+      if (released && trip.resume) {
+        sync(p);
+        trip.from = { x: p.x, y: p.y };
+        trip.duration -= trip.elapsed;
+        trip.elapsed = 0;
+      } else finish(p.id);
     }
     return b;
   }
@@ -472,8 +614,12 @@ export function scene(
           p.heat = Math.max(0, p.heat - 0.012);
           p.impact = Math.max(0, p.impact - 0.05);
         }
+        if (trips.size) advanceGuides();
+        if (outcomes.length) notify();
         if (pending.length)
-          for (const e of pending.splice(0)) listeners.forEach((fn) => fn(e));
+          for (const e of pending.splice(0))
+            if (bodies.has(e.a) && bodies.has(e.b))
+              listeners.forEach((fn) => fn(e));
       } finally {
         inside = false;
       }
@@ -497,6 +643,7 @@ export function scene(
     },
     get active() {
       return (
+        trips.size > 0 ||
         rules.size > 0 ||
         !!held ||
         pieces.some(
@@ -515,6 +662,22 @@ export function scene(
     },
     onWake: (fn: () => void) => listen(wakes, fn),
     onRelease: (fn: (e: Release) => void) => listen(releases, fn),
+    onGuide: (fn: (e: GuideEvent) => void) => listen(guideListeners, fn),
+    guide: (
+      id: string,
+      to: Anchor,
+      ticks: number,
+      { via, resume }: GuideOptions = {},
+    ) =>
+      apply([
+        "guide",
+        id,
+        typeof to === "string" ? to : { x: to.x, y: to.y },
+        ticks,
+        { via: via && { x: via.x, y: via.y }, resume },
+      ]),
+    cancelGuide: (id: string) => apply(["cancelGuide", id]),
+    remove: (id: string) => apply(["remove", id]),
     onContact: (fn: (e: Contact) => void) => listen(listeners, fn),
     mode: (id: string, m: Mode) => apply(["mode", id, m]),
     move: (id: string, x: number, y: number, angle = get(id).angle) =>
