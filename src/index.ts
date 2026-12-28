@@ -256,6 +256,7 @@ export function scene(
     const trip = trips.get(id);
     if (!trip) return;
     trips.delete(id);
+    quiet = 0;
     const p = get(id);
     if (held?.bodyB?.label === id) prior = trip.mode;
     else {
@@ -335,7 +336,6 @@ export function scene(
       move(id, at("x"), at("y"), get(id).angle);
       for (const other of bodies.values())
         if (other.isSleeping) Sleeping.set(other, false);
-      Body.setVelocity(body(id), { x: 0, y: 0 });
       if (t === 1) finish(id, "arrived");
     }
     for (const id of trips.keys()) advance(id);
@@ -444,7 +444,13 @@ export function scene(
           drop();
         }
         prior = get(id).mode;
-        switchMode(get(id), prior === "character" ? prior : "dynamic");
+        const trip = trips.get(id),
+          mode = trip?.mode ?? prior;
+        switchMode(get(id), mode === "character" ? mode : "dynamic");
+        if (trip) {
+          Body.setVelocity(b, { x: 0, y: 0 });
+          sync(get(id), b);
+        }
         pointer = { x, y };
         recovering.delete(b);
         held = Constraint.create({

@@ -134,6 +134,66 @@ test("release and arrival rules run once, not as extra commands", () => {
   copy.replay(s.record());
   expect(copy.pieces).toEqual(s.pieces);
 });
+test("a long guide wakes physics on arrival, then lets the world sleep", () => {
+  const s = scene([{ id: "a", x: 0, y: 0, r: 5 }], {
+    bounds: { left: -10, top: -10, right: 150, bottom: 80 },
+  });
+  s.guide("a", { x: 120, y: 0 }, 120);
+  s.step(120);
+  expect(s.active).toBe(true);
+  s.step();
+  expect(s.get("a").y).toBeGreaterThan(0);
+  s.step(300);
+  expect(s.active).toBe(false);
+});
+test("remove a contact during a guide and keep stepping", () => {
+  const s = scene([
+    { id: "a", x: 0, y: 0, r: 10 },
+    { id: "b", x: 5, y: 0, r: 10 },
+  ]);
+  s.guide("a", "b", 30);
+  s.onContact(() => s.remove("b"));
+  s.step(5);
+  expect(s.pieces.map((p) => p.id)).toEqual(["a"]);
+  expect(s.get("a").mode).toBe("dynamic");
+});
+test.each([true, false])(
+  "a caught character stays upright, resume=%s",
+  (resume) => {
+    const s = scene(
+      [{ id: "c", x: 0, y: 0, w: 40, h: 20, mode: "character" }],
+      { gravity: 0 },
+    );
+    s.guide("c", end, 10, { resume });
+    s.step(5);
+    s.grab("c", 60, 10);
+    s.drag(20, 70);
+    s.step(20);
+    s.release();
+    s.step(5);
+    expect(s.get("c")).toMatchObject({ mode: "character", angle: 0 });
+  },
+);
+test("a guide carries velocity into contacts but not into a catch", () => {
+  const s = scene(
+    [
+      { id: "a", x: 0, y: 0, r: 6 },
+      { id: "b", x: 25, y: 0, r: 6 },
+    ],
+    { gravity: 0 },
+  );
+  const speeds: number[] = [];
+  s.onContact((e) => speeds.push(e.speed));
+  s.guide("a", { x: 50, y: 0 }, 10);
+  s.step(4);
+  expect(speeds[0]).toBeCloseTo(5);
+  const w = setup().s;
+  w.guide("a", end, 4);
+  w.step(2);
+  w.grab("a", 50, 10);
+  w.step();
+  expect(w.get("a").x).toBeCloseTo(50);
+});
 test("rejects invalid trips and snapshots points", () => {
   const { s } = setup();
   for (const n of [0, -1, 1.1, NaN])
