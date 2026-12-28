@@ -2,25 +2,25 @@
 
 Build small, replayable 2D physical scenes in TypeScript. Run the simulation without a browser, or mount a WebGL 2 canvas to light, shade, and drag the pieces.
 
-[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/eclipse.html)
+[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/eclipse.html)
 
-**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/eclipse.html) from the [v0.4.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.4.0) and open it in a browser. It is a single self-contained file (~110 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
+**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/eclipse.html) from the [v0.5.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.0) and open it in a browser. It is a single self-contained file (~112 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
 
 ## Installation
 
-Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.4.0) rather than the npm registry.
+Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.0) rather than the npm registry.
 
 ```sh
-pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/sceneweave-0.4.0.tgz
+pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/sceneweave-0.5.0.tgz
 ```
 
 Or with npm:
 
 ```sh
-npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.4.0/sceneweave-0.4.0.tgz
+npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/sceneweave-0.5.0.tgz
 ```
 
-You can also download `sceneweave-0.4.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.4.0.tgz`).
+You can also download `sceneweave-0.5.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.5.0.tgz`).
 
 The package exposes two entry points: `sceneweave` for the physics world and `sceneweave/webgl` for the canvas renderer. Bundlers that select the `browser` export condition get ESM with Matter.js bundled; Node uses the installed `matter-js` dependency.
 
@@ -145,34 +145,50 @@ A grip temporarily hands control of the piece to the pointer. For custom input, 
 Register `world.onRelease` when you create the world (including on a fresh world for replay) to intercept throws. For example, guide a slow drop upward for half a second before handing it back to gravity:
 
 ```ts
-const guides = new Map<string, () => void>();
-
 world.onRelease(({ id, x, y, vx, vy, preventDefault }) => {
-  guides.get(id)?.();
   if (Math.hypot(vx, vy) > 1) return;
   preventDefault();
-  world.mode(id, "kinematic");
-  let frame = 0;
-  const stop = () => {
-    unsubscribe();
-    guides.delete(id);
-    world.mode(id, "dynamic");
-  };
-  const unsubscribe = world.onStep(() => {
-    if (world.held === id) return stop();
-    world.move(id, x, y - ++frame);
-    if (frame === 30) {
-      stop();
-      world.velocity(id, 0, 0);
-    }
-  });
-  guides.set(id, stop);
+  world.guide(id, { x, y: y - 30 }, 30);
 });
 ```
 
 `onRelease` runs synchronously after the grip ends and the prior mode is restored, before any throw velocity is applied, and returns an unsubscribe function. `x` and `y` are the pointer-up location in world coordinates (not the body center). `vx` and `vy` are the proposed throw velocity in world units per tick, or zero after a 90 ms pause. Call `preventDefault()` to suppress the throw and set your own motion.
 
 To hand control back to physics after moving a piece kinematically, call `world.mode(id, "dynamic")` followed by `world.velocity(id, vx, vy, spin)` before the next step. Gravity and contacts still affect that step. Sceneweave discards stale contact impulses and spreads large overlap corrections across several ticks without capping throw speed.
+
+## Guided paths
+
+Use `world.guide(id, to, ticks, { via?, resume? })` to steer a piece to a `{ x, y }` point or another piece ID over a positive integer tick count:
+
+```ts
+import { scene } from "sceneweave";
+
+const world = scene(
+  [
+    { id: "bead", x: 30, y: 80, r: 18 },
+    { id: "target", x: 440, y: 40, r: 24, decorative: true },
+  ],
+  { gravity: 0, bounds: { left: 0, top: 0, right: 480, bottom: 160 } },
+);
+
+world.onGuide(({ id, status }) => {
+  if (id === "bead") console.log(status);
+});
+
+world.guide("target", { x: 400, y: 120 }, 240);
+world.guide("bead", "target", 240, {
+  via: { x: 220, y: 10 },
+  resume: true,
+});
+world.step(240);
+```
+
+- Omit `via` for a straight line. For a quadratic Bézier curve, pass its control point as `via`. Sceneweave copies point coordinates when the trip starts. It samples a moving target after each physics step, advancing chained targets first. Cycles throw. Bounds still apply, so a larger piece may stop short of its target.
+- A guide temporarily switches the piece to `kinematic`. On arrival or drop, the piece returns to its original mode with zero velocity and spin. Gravity and contacts can move it on the next tick. `onGuide` reports `"arrived"` or `"dropped"` and returns an unsubscribe function.
+- Catching pauses the trip. Releasing drops it by default. With `resume: true`, the trip restarts from the release position for the remaining ticks. Both run `onRelease` without the default throw. Cancelling the grip drops the trip without running `onRelease`.
+- `cancelGuide(id)`, a mode change, or a replacement trip drops the old trip. You can't start a trip while holding the piece. `remove(id)` deletes the piece, detaches its ropes, cancels its grip and drops trips to or from it.
+
+See [`examples/guides.js`](examples/guides.js) for an interactive catch-and-resume demo.
 
 ## Scene bounds
 
@@ -192,12 +208,42 @@ Bounds are optional and apply to `dynamic`, `character`, and `kinematic` pieces 
 - If rotating a box would make it too large to fit, the simulation keeps its previous angle and stops its spin.
 - Bounded circles use a 32-sided polygon collision hull around the specified radius so they can rest flush against an edge.
 
+## Frame clock
+
+`clock(world, beforeStep?)` is exported from `sceneweave` and runs without WebGL or a DOM. Use it to step a world in fixed 1/60 s ticks from elapsed milliseconds in Node, Canvas 2D, SVG, or custom animation loops (`sceneweave/webgl` uses it internally).
+
+```ts
+import { clock, scene } from "sceneweave";
+
+const world = scene([{ id: "ball", x: 0, y: 0, r: 5 }]);
+const prev = new Map<string, { x: number; y: number }>();
+
+const timer = clock(world, () => {
+  for (const p of world.pieces) prev.set(p.id, { x: p.x, y: p.y });
+  if (world.tick === 18) world.velocity("ball", 4, 2);
+});
+
+const alpha = timer.advance(42);
+const ball = world.get("ball");
+const from = prev.get("ball") ?? ball;
+const drawX = from.x + (ball.x - from.x) * alpha;
+const drawY = from.y + (ball.y - from.y) * alpha;
+```
+
+Pass the difference between successive frame timestamps to `advance`, not the timestamp itself. It allows 1 ms for clock rounding. It ignores gaps over 80 ms as pauses, keeping the leftover fraction. For slower loops, use `world.step` directly. Call `timer.reset()` to discard the fraction.
+
+`beforeStep` runs before each tick, even if one frame spans several ticks. Save the previous pose there. Use the fraction returned by `advance` (0 to less than 1) to draw between that pose and the current one. Don't feed the interpolated pose back into physics.
+
+For identical results at 60, 120 and 144 Hz, apply the same inputs in the same order at the same `world.tick`, not by frame or wall time. Use `beforeStep` for recorded inputs or register the same `onStep` rules for replay.
+
+See [`examples/clock.mjs`](examples/clock.mjs) for a Node example comparing 60, 120, and 144 Hz schedules.
+
 ## Recording and replay
 
-Create the world with `{ record: true }` to record external commands and tick counts. Call `const tape = world.record()` to snapshot the tape, then run `make().replay(tape)` on a fresh world created with the same starting pieces, `seed`, `bounds`, registered rules, runtime, and pinned solver.
+Create the world with `{ record: true }` to record external commands (`guide`, `cancelGuide`, `remove`, pointer commands, joints, and pose changes) and tick counts. Call `const tape = world.record()` to snapshot the tape, then run `make().replay(tape)` on a fresh world created with the same starting pieces, `seed`, `bounds`, registered rules, runtime, and pinned solver.
 
-- The tape stores input commands, not callbacks or their side effects. Register `onStep`, `onContact`, and `onRelease` rules on the fresh world before calling `replay(tape)`, and set up initial joints and velocities only once (those commands are already on the tape).
-- Replay runs your `onRelease` rules once, including any temporary `onStep` or `onContact` rules they register. A temporary rule registered outside a replayed callback is not recorded.
+- The tape stores input commands, not callbacks or their side effects. Register `onStep`, `onContact`, `onRelease`, and `onGuide` rules on the fresh world before calling `replay(tape)`, and set up initial joints and velocities only once (those commands are already on the tape).
+- Replay runs your `onRelease` and `onGuide` rules once, including any commands or temporary `onStep` or `onContact` rules they trigger. Commands issued inside those callbacks are not recorded as duplicate tape entries, and a temporary rule registered outside a replayed callback is not recorded.
 - A tape that ends mid-animation can continue with `step()`.
 - Keep rules synchronous and driven by scene state, event fields, and `world.random()` rather than wall time or external randomness.
 - If a rule throws, discard the world and its tape; a partially applied command cannot be replayed reliably.
@@ -223,11 +269,16 @@ pnpm stress
 pnpm browser
 ```
 
-`pnpm build` writes the standalone demo to `preview/eclipse.html`, and `pnpm browser` runs Chrome verification checks and saves stills under `preview/`.
+`pnpm build` writes the library to `dist/`, the standalone demo to `preview/eclipse.html`, and the guide example to `preview/guides.html`. `pnpm browser` runs Chrome verification checks and saves stills under `preview/`.
+
+To run the two examples after `pnpm build`:
+
+- Open `preview/guides.html` in a browser for the interactive guide-and-catch demo (`examples/guides.js`, `examples/guides.html`).
+- Run `node examples/clock.mjs` for the headless fixed-step clock example (no browser or WebGL needed).
 
 To package the library (without the demo) and verify it in a fresh temporary project with both Node imports and a lazy Vite production build in Chrome:
 
 ```sh
 pnpm pack --pack-destination preview
-pnpm check:package preview/sceneweave-0.4.0.tgz
+pnpm check:package preview/sceneweave-0.5.0.tgz
 ```
