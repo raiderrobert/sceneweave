@@ -33,11 +33,16 @@ export function mount(
     height: number;
     materials: Record<string, Material>;
     paused?: boolean;
+    /** Limit pixel density to 1–2. Reduced motion restores the 2× limit until remount. */
+    maxPixelRatio?: number;
     onPause?: (value: boolean) => void;
     pickTolerance?: number;
     grab?: (p: Pose) => boolean;
   },
 ) {
+  const cap = options.maxPixelRatio ?? 2;
+  if (!(cap >= 1 && cap <= 2))
+    throw Error("Expected a pixel ratio from 1 to 2");
   const { width: w, height: h, materials } = options,
     gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -312,7 +317,13 @@ export function mount(
   motion.addEventListener(
     "change",
     () => {
-      if (motion.matches) pause(true);
+      if (motion.matches) {
+        pause(true);
+        if (!dead && limit !== 2) {
+          limit = 2;
+          resize();
+        }
+      }
     },
     { signal },
   );
@@ -360,8 +371,9 @@ export function mount(
     autoHeight = canvas.clientHeight !== initialHeight;
   if (autoWidth) canvas.style.width = initialWidth + "px";
   if (autoHeight && autoWidth) canvas.style.height = initialHeight + "px";
+  let limit = motion.matches ? 2 : cap;
   function resize() {
-    const scale = Math.min(2, devicePixelRatio);
+    const scale = Math.min(limit, devicePixelRatio);
     const width = Math.round(canvas.clientWidth * scale),
       height = Math.round(canvas.clientHeight * scale);
     if (width === canvas.width && height === canvas.height) return;

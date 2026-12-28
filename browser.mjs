@@ -422,6 +422,76 @@ try {
     assert.equal(events[0].vx, 0);
     await page.evaluate(() => surface.destroy());
     assert.deepEqual(errors, []);
+    if (phone) {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const measure = async () =>
+        page.evaluate(async () => {
+          const c = document.querySelector("canvas");
+          c.style.width = "300px";
+          c.style.height = "150px";
+          const result = [];
+          for (const maxPixelRatio of [undefined, 1, 1.5, 2]) {
+            const world = scene([]);
+            const v = mount(c, world, {
+              width: 300,
+              height: 150,
+              materials: {},
+              maxPixelRatio,
+            });
+            result.push([c.width, c.height, c.clientWidth, v.paused]);
+            v.pause(false);
+            await new Promise(requestAnimationFrame);
+            result.push(c.width);
+            v.destroy();
+          }
+          for (const maxPixelRatio of [0, NaN, Infinity, 3]) {
+            try {
+              mount(c, scene([]), {
+                width: 300,
+                height: 150,
+                materials: {},
+                maxPixelRatio,
+              });
+              throw Error("Invalid limit accepted");
+            } catch (error) {
+              if (!error.message.includes("pixel ratio")) throw error;
+            }
+          }
+          return result;
+        });
+      const sharp = [[600, 300, 300, true], 600];
+      assert.deepEqual(await measure(), [
+        ...sharp,
+        ...sharp,
+        ...sharp,
+        ...sharp,
+      ]);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      assert.deepEqual(await measure(), [
+        [600, 300, 300, false],
+        600,
+        [300, 150, 300, false],
+        300,
+        [450, 225, 300, false],
+        450,
+        [600, 300, 300, false],
+        600,
+      ]);
+      await page.evaluate(() => {
+        const c = document.querySelector("canvas");
+        window.surface = mount(c, scene([]), {
+          width: 300,
+          height: 150,
+          materials: {},
+          maxPixelRatio: 1,
+        });
+      });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForFunction(
+        () => surface.paused && document.querySelector("canvas").width === 600,
+      );
+      await page.evaluate(() => surface.destroy());
+    }
     await page.close();
   }
   const page = await browser.newPage({ reducedMotion: "reduce" });
