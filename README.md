@@ -2,25 +2,25 @@
 
 Build small, replayable 2D physical scenes in TypeScript. Run the simulation without a browser, or mount a WebGL 2 canvas to light, shade, and drag the pieces.
 
-[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.2/eclipse.html)
+[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.6.0/eclipse.html)
 
-**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.2/eclipse.html) from the [v0.5.2 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.2) and open it in a browser. It is a single self-contained file (~112 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
+**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.6.0/eclipse.html) from the [v0.6.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.6.0) and open it in a browser. It is a single self-contained file (~112 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
 
 ## Installation
 
-Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.2) rather than the npm registry.
+Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.6.0) rather than the npm registry.
 
 ```sh
-pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.5.2/sceneweave-0.5.2.tgz
+pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.6.0/sceneweave-0.6.0.tgz
 ```
 
 Or with npm:
 
 ```sh
-npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.5.2/sceneweave-0.5.2.tgz
+npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.6.0/sceneweave-0.6.0.tgz
 ```
 
-You can also download `sceneweave-0.5.2.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.5.2.tgz`).
+You can also download `sceneweave-0.6.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.6.0.tgz`).
 
 The package exposes two entry points: `sceneweave` for the physics world and `sceneweave/webgl` for the canvas renderer. Bundlers that select the `browser` export condition get ESM with Matter.js bundled; Node uses the installed `matter-js` dependency.
 
@@ -80,6 +80,7 @@ Running without a browser? Skip `mount` and call `world.step(60)` to advance one
 - Call `view.pause(true)` to stop animation and cancel an active grab, and `view.pause(false)` to resume.
 - Call `view.destroy()` when removing the canvas.
 - The view sleeps when the scene settles, pauses when hidden or scrolled off-screen, and starts paused when `prefers-reduced-motion: reduce` is active. Offer a Play button for reduced-motion users.
+- Pass `maxPixelRatio` (`1` to `2`, including fractions; default `2`) to `mount` to cap the canvas backing resolution without changing its CSS size. Set it to `1` for fewer pixels on dense screens. Sceneweave does not change the limit automatically during play. If reduced motion is active at mount or enabled later, the view keeps the default `2` limit until remount, even after Play.
 - Only the canvas handles drags. Use one view per world.
 
 ## Pieces, coordinates, and joints
@@ -280,5 +281,5 @@ To package the library (without the demo) and verify it in a fresh temporary pro
 
 ```sh
 pnpm pack --pack-destination preview
-pnpm check:package preview/sceneweave-0.5.2.tgz
+pnpm check:package preview/sceneweave-0.6.0.tgz
 ```
