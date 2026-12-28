@@ -549,7 +549,8 @@ export function scene(
     }
     return b;
   }
-  const hasHulls = bounds && pieces.some((p) => p.r && bounded(body(p.id)));
+  const hasHulls =
+    bounds && pieces.some((p) => p.r && body(p.id).collisionFilter.mask !== 0);
   let hulls: ReturnType<typeof narrow>;
   Events.on(engine, "beforeSolve", () => {
     if (hasHulls && !held && !links.size) hulls = narrow(engine.world.bodies);

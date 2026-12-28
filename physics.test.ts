@@ -228,6 +228,7 @@ it("keeps the same contacts with and without a slack rope on static scenery", ()
           y: 40 + 20 * Math.floor(i / 3),
           r: 10 + (i % 3),
           angle: i * 0.123,
+          mode: "static" as const,
         })),
       ],
       { bounds },
@@ -235,6 +236,7 @@ it("keeps the same contacts with and without a slack rope on static scenery", ()
   const run = (withRope: boolean) => {
     const s = make();
     if (withRope) s.rope("cord", "floor", "step", 200);
+    for (let i = 0; i < 9; i++) s.mode(String(i), "dynamic");
     const events: unknown[] = [];
     s.onContact((e) => events.push([s.tick, e]));
     s.velocity("0", 6, -4, 0.23);
