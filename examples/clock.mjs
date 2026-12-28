@@ -8,7 +8,7 @@ for (const hz of [60, 120, 144]) {
   const frames = Array.from({ length: hz }, (_, i) =>
     Math.round(((i + 1) * 1000) / hz),
   );
-  const times = [...frames, 6000, ...frames.map((t) => 6000 + t)];
+  const times = [...frames, ...frames.map((t) => 1000 + t)];
   const world = make();
   const timer = clock(world);
   let last = 0;
@@ -19,4 +19,8 @@ for (const hz of [60, 120, 144]) {
   assert.equal(world.tick, even.tick);
   assert.deepEqual(world.pieces, even.pieces);
   console.log(hz, world.tick, world.get("ball").y);
+  timer.advance(5000);
+  assert.equal(world.tick, even.tick + 4);
+  timer.advance(1000 / 60);
+  assert.equal(world.tick, even.tick + 5);
 }

@@ -2,25 +2,25 @@
 
 Build small, replayable 2D physical scenes in TypeScript. Run the simulation without a browser, or mount a WebGL 2 canvas to light, shade, and drag the pieces.
 
-[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/eclipse.html)
+[![The Orrery demo built with Sceneweave](docs/eclipse.png)](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.1/eclipse.html)
 
-**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/eclipse.html) from the [v0.5.0 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.0) and open it in a browser. It is a single self-contained file (~112 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
+**Try the demo:** download [`eclipse.html`](https://github.com/raiderrobert/sceneweave/releases/download/v0.5.1/eclipse.html) from the [v0.5.1 release](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.1) and open it in a browser. It is a single self-contained file (~112 KB) that runs offline with no server or build step. Drag the sun across the tower, flick a block or planet, or cut the thread. Reset puts the pieces back. Under reduced motion, the scene stays still until you choose Play or Cut thread.
 
 ## Installation
 
-Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.0) rather than the npm registry.
+Sceneweave is distributed as a tarball on [GitHub Releases](https://github.com/raiderrobert/sceneweave/releases/tag/v0.5.1) rather than the npm registry.
 
 ```sh
-pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/sceneweave-0.5.0.tgz
+pnpm add https://github.com/raiderrobert/sceneweave/releases/download/v0.5.1/sceneweave-0.5.1.tgz
 ```
 
 Or with npm:
 
 ```sh
-npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.5.0/sceneweave-0.5.0.tgz
+npm install https://github.com/raiderrobert/sceneweave/releases/download/v0.5.1/sceneweave-0.5.1.tgz
 ```
 
-You can also download `sceneweave-0.5.0.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.5.0.tgz`).
+You can also download `sceneweave-0.5.1.tgz` from the release page and install the local file (`pnpm add ./sceneweave-0.5.1.tgz`).
 
 The package exposes two entry points: `sceneweave` for the physics world and `sceneweave/webgl` for the canvas renderer. Bundlers that select the `browser` export condition get ESM with Matter.js bundled; Node uses the installed `matter-js` dependency.
 
@@ -230,7 +230,7 @@ const drawX = from.x + (ball.x - from.x) * alpha;
 const drawY = from.y + (ball.y - from.y) * alpha;
 ```
 
-Pass the difference between successive frame timestamps to `advance`, not the timestamp itself. It allows 1 ms for clock rounding. It ignores gaps over 80 ms as pauses, keeping the leftover fraction. For slower loops, use `world.step` directly. Call `timer.reset()` to discard the fraction.
+Pass the difference between successive frame timestamps to `advance`, not the timestamp itself. It allows 1 ms for clock rounding. Each call counts up to 80 ms and discards the excess, so below 12.5 fps the scene runs in slow motion, and pauses leave no backlog. Call `timer.reset()` to discard any leftover fraction.
 
 `beforeStep` runs before each tick, even if one frame spans several ticks. Save the previous pose there. Use the fraction returned by `advance` (0 to less than 1) to draw between that pose and the current one. Don't feed the interpolated pose back into physics.
 
@@ -280,5 +280,5 @@ To package the library (without the demo) and verify it in a fresh temporary pro
 
 ```sh
 pnpm pack --pack-destination preview
-pnpm check:package preview/sceneweave-0.5.0.tgz
+pnpm check:package preview/sceneweave-0.5.1.tgz
 ```
