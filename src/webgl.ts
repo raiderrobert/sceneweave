@@ -1,3 +1,4 @@
+import { clock, tickMs, maxFrameMs } from "./clock.js";
 import type { Pose, Scene } from "./index.js";
 export const sphereShadow: string = `
 float swSphereShadow(vec2 p,vec2 toLight){
@@ -173,7 +174,6 @@ export function mount(
     visible = true,
     frame = 0,
     last: number | undefined,
-    debt = 0,
     pointer: number | undefined,
     px = 0,
     py = 0,
@@ -184,18 +184,18 @@ export function mount(
     if (!dead && !lost && visible && !document.hidden && !frame)
       frame = requestAnimationFrame(run);
   }
-  const tickMs = 1000 / 60,
-    timestampPrecisionMs = 1;
+  const timer = clock(s, () => {
+    if (pointer !== undefined) follow();
+  });
   function run(now: number) {
     frame = 0;
     if (!paused && s.active) {
-      debt += last === undefined ? tickMs : Math.min(now - last, 80);
+      const elapsed =
+        last === undefined
+          ? tickMs
+          : Math.min(Math.max(0, now - last), maxFrameMs);
       last = now;
-      while (debt + timestampPrecisionMs >= tickMs) {
-        if (pointer !== undefined) follow();
-        s.step();
-        debt -= tickMs;
-      }
+      timer.advance(elapsed);
     }
     draw();
     if (!paused && s.active) schedule();
@@ -203,7 +203,7 @@ export function mount(
   }
   function resetClock() {
     last = undefined;
-    debt = 0;
+    timer.reset();
   }
   if (paused) canvas.style.touchAction = old;
   const unsubscribe = s.onWake(schedule);

@@ -1,4 +1,5 @@
 import M from "matter-js";
+export { clock } from "./clock.js";
 import {
   contain,
   limits,
