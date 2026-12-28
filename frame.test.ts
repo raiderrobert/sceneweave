@@ -1,5 +1,14 @@
 import { test, expect } from "vitest";
 import { scene, clock } from "./src/index.js";
+test("reset inside a tick stops catch-up without skipping the next frame", () => {
+  const s = scene([]);
+  const timer = clock(s);
+  s.onStep(() => timer.reset());
+  timer.advance(70);
+  expect(s.tick).toBe(1);
+  timer.advance(17);
+  expect(s.tick).toBe(2);
+});
 const make = () => scene([{ id: "a", x: 0, y: 0, r: 4 }], { record: true });
 test.each([60, 120, 144])("rounded %i Hz with tick-indexed input", (hz) => {
   const run = (rate: number) => {

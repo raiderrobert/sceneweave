@@ -12,9 +12,9 @@ export function clock(world: Pick<Scene, "step">, beforeStep?: () => void) {
         throw Error("Expected nonnegative elapsed milliseconds");
       if (ms <= maxFrameMs) debt += ms;
       while (debt + 1 >= tickMs) {
+        debt -= tickMs;
         beforeStep?.();
         world.step();
-        debt -= tickMs;
       }
       return Math.max(0, debt / tickMs);
     },
