@@ -24,7 +24,10 @@ export function resetContacts(engine: M.Engine, body: M.Body) {
 
 export function resetGroup(engine: M.Engine, group: Set<M.Body>) {
   const pairs: M.Pair[] = engine.pairs.list;
-  const byBody = pairs.length > 64 ? new Map<M.Body, M.Pair[]>() : undefined;
+  const byBody =
+    group.size > 1 && pairs.length > 64
+      ? new Map<M.Body, M.Pair[]>()
+      : undefined;
   if (byBody) {
     for (const pair of pairs)
       for (const b of [pair.bodyA, pair.bodyB]) {
