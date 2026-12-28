@@ -8,7 +8,7 @@ export type Bounds = {
   bottom: number;
 };
 
-type SolverBody = M.Body & {
+export type SolverBody = M.Body & {
   positionImpulse: Point;
   constraintImpulse: Point & { angle: number };
 };

@@ -1,4 +1,5 @@
 import M from "matter-js";
+import { narrow } from "./axes.js";
 export { clock } from "./clock.js";
 import {
   contain,
@@ -548,7 +549,10 @@ export function scene(
     }
     return b;
   }
+  const hasHulls = bounds && pieces.some((p) => p.r && bounded(body(p.id)));
+  let hulls: ReturnType<typeof narrow>;
   Events.on(engine, "beforeSolve", () => {
+    if (hasHulls && !held && !links.size) hulls = narrow(engine.world.bodies);
     if (bounds)
       for (const b of bodies.values()) {
         if (!b.isStatic && bounded(b)) recovering.set(b, { ...b.position });
@@ -592,6 +596,10 @@ export function scene(
           }
         }
         Engine.update(engine, 1000 / 60);
+        if (hulls) {
+          for (const { body, axes } of hulls.values()) body.axes = axes;
+          hulls = undefined;
+        }
         let corrected: Set<M.Body> | undefined;
         for (const [b, start] of recovering)
           if (recover(b, start, get(b.label))) (corrected ??= new Set()).add(b);

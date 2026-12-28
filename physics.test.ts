@@ -216,6 +216,52 @@ it("eases simultaneous overlaps in separate groups without stored impulses", () 
   expect(replay.pieces).toEqual(s.pieces);
 });
 
+it("keeps the same contacts with and without a slack rope on static scenery", () => {
+  const make = () =>
+    scene(
+      [
+        { id: "floor", x: 100, y: 130, w: 200, h: 20, mode: "static" },
+        { id: "step", x: 120, y: 88, w: 60, h: 12, angle: 0.4, mode: "static" },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: String(i),
+          x: 60 + 23 * (i % 3),
+          y: 40 + 20 * Math.floor(i / 3),
+          r: 10 + (i % 3),
+          angle: i * 0.123,
+        })),
+      ],
+      { bounds },
+    );
+  const run = (withRope: boolean) => {
+    const s = make();
+    if (withRope) s.rope("cord", "floor", "step", 200);
+    const events: unknown[] = [];
+    s.onContact((e) => events.push([s.tick, e]));
+    s.velocity("0", 6, -4, 0.23);
+    s.step(75);
+    s.remove("3");
+    s.step(120);
+    expect(events.length).toBeGreaterThan(10);
+    return { events, pieces: s.pieces };
+  };
+  expect(run(false)).toEqual(run(true));
+});
+
+it.each([150, 300])("keeps rolling resistance on the ledge at %i", (top) => {
+  const s = scene(
+    [
+      { id: "floor", mode: "static", x: 200, y: top + 10, w: 400, h: 20 },
+      { id: "ball", x: 50, y: top - 12, r: 12, angle: 0.35 },
+    ],
+    { bounds: { left: 0, right: 400, top: 0, bottom: 300 } },
+  );
+  s.velocity("ball", 3, 0, 0.25);
+  while (s.active && s.tick < 300) s.step();
+  expect(s.tick).toBeLessThan(210);
+  expect(s.get("ball").x).toBeGreaterThan(210);
+  expect(s.get("ball").x).toBeLessThan(230);
+});
+
 it("contains the full shape when crowded against a wall", () => {
   const s = scene(
     [
