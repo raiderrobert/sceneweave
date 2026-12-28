@@ -186,6 +186,36 @@ it("eases out of a deep overlap but preserves fast commanded motion", () => {
   expect(p.x).toBeCloseTo(99);
   expect(p.speed).toBeGreaterThan(100);
 });
+it("eases simultaneous overlaps in separate groups without stored impulses", () => {
+  const offsets = Array.from({ length: 36 }, (_, i) => 100 * i);
+  const make = () =>
+    scene(
+      offsets.flatMap((offset) =>
+        [0, 1, 2].map((i) => ({
+          id: offset + "-" + i,
+          x: offset + 25 + 12 * i,
+          y: 60,
+          w: 25,
+          h: 25,
+        })),
+      ),
+      { bounds: { ...bounds, right: 3600 }, gravity: 0, record: true },
+    );
+  const s = make();
+  for (let i = 1; i <= 6; i++) {
+    s.step();
+    for (const offset of offsets) {
+      expect(s.get(offset + "-0").x).toBeCloseTo(offset + 25 - 2 * i);
+      expect(s.get(offset + "-1").x).toBeCloseTo(offset + 37);
+      expect(s.get(offset + "-2").x).toBeCloseTo(offset + 49 + 2 * i);
+    }
+  }
+  s.step(60);
+  const replay = make();
+  replay.replay(s.record());
+  expect(replay.pieces).toEqual(s.pieces);
+});
+
 it("contains the full shape when crowded against a wall", () => {
   const s = scene(
     [
