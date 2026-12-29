@@ -283,3 +283,7 @@ To package the library (without the demo) and verify it in a fresh temporary pro
 pnpm pack --pack-destination preview
 pnpm check:package preview/sceneweave-0.6.0.tgz
 ```
+
+## License
+
+[MIT](LICENSE)
